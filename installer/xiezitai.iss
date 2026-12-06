@@ -2,7 +2,7 @@
 ; Needs dist\XieZiTai from `pyinstaller xiezitai.spec`. Installs per user (no admin password needed).
 ; Settings, machine modes and the glyph cache live in %APPDATA%\XieZiTai and are kept on uninstall/upgrade.
 #define AppName "写字台"
-#define AppVer "1.0"
+#define AppVer "1.1.0"
 
 [Setup]
 AppId={{6B1F8C2E-4D0A-4B7B-9E55-2C7A1F3D8A10}

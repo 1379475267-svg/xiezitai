@@ -1,5 +1,5 @@
 const $ = (id) => document.getElementById(id);
-const FIELDS = ["width", "height", "left", "right", "top", "bottom", "pitch", "size", "indent"];
+const FIELDS = ["width", "height", "left", "right", "top", "bottom", "pitch", "size", "indent", "gap"];
 const SAVE_KEY = "xiezitai-form";
 let page = 1, pages = 1, seed = Math.floor(Math.random() * 1e6), presetList = [], st = {};
 
@@ -19,7 +19,7 @@ const run = (fn) => async (...a) => { try { await fn(...a); } catch (e) { toast(
 
 // ---------------------------------------------------------------- form
 function job() {
-  const j = { text: $("text").value, hand: Number($("hand").value), seed, page, font_zh: $("font_zh").value, font_en: $("font_en").value, font_de: $("font_de").value, font_ja: $("font_ja").value, font_ko: $("font_ko").value, font_ru: $("font_ru").value };
+  const j = { text: $("text").value, hand: Number($("hand").value), mess: Number($("mess").value), seed, page, font_zh: $("font_zh").value, font_en: $("font_en").value, font_de: $("font_de").value, font_ja: $("font_ja").value, font_ko: $("font_ko").value, font_ru: $("font_ru").value };
   for (const f of FIELDS) j[f] = Number($(f).value);
   return j;
 }
@@ -27,7 +27,11 @@ function saveForm() {
   const j = job(); delete j.page;
   localStorage.setItem(SAVE_KEY, JSON.stringify({ ...j, preset: $("preset").value }));
 }
-function fill(p) { for (const f of FIELDS) if (p[f] !== undefined) $(f).value = p[f]; }
+function fill(p) {
+  for (const f of FIELDS) if (p[f] !== undefined) $(f).value = p[f];
+  if (Number($("size").value) > 20 || Number($("size").value) < 3) $("size").value = 6.2;
+  showLines(); showSize(); showGap();
+}
 
 async function loadPresets() {
   presetList = await api("/api/presets");
@@ -35,7 +39,7 @@ async function loadPresets() {
 }
 $("preset").onchange = () => {
   const p = presetList[$("preset").value];
-  if (p) { fill({ indent: 2, ...p }); refresh(); }
+  if (p) { fill({ indent: 2, gap: 0, ...p }); refresh(); }
 };
 $("save-preset").onclick = run(async () => {
   const name = prompt("给这种纸起个名字（比如：学校实验报告纸）");
@@ -81,7 +85,55 @@ $("next").onclick = () => { if (page < pages) { page++; draw(); } };
 $("reseed").onclick = () => { seed = Math.floor(Math.random() * 1e6); draw(); };
 const FONT_IDS = ["font_zh", "font_en", "font_de", "font_ja", "font_ko", "font_ru"];
 for (const id of FONT_IDS) $(id).addEventListener("change", () => { saveForm(); draw(); });
-for (const id of ["text", "hand", ...FIELDS]) $(id).addEventListener("input", () => { if (id !== "text" && id !== "hand") $("preset").value = "custom"; page = id === "text" ? page : page; refresh(); });
+// Size, line spacing and lines per page depend on each other. Rule: line spacing >= 1.45 x character size, so
+// lines never touch. Whichever one the user just changed wins; the others are worked out here.
+const RATIO = 1.45, MIN_RATIO = 1.2;   // auto spacing / tightest spacing allowed for a given character size
+const usableH = () => Number($("height").value) - Number($("top").value) - Number($("bottom").value);
+const r1 = (v) => Math.round(v * 10) / 10;
+function showLines() {
+  const pt = Number($("pitch").value);
+  $("lines").value = pt > 0 ? Math.floor(usableH() / pt + 1e-6) + 1 : "";
+  const r = $("pitch-r"); r.min = r1(Number($("size").value) * MIN_RATIO + 0.04);   // can't go tighter than the characters allow
+  r.value = pt; $("pitch-o").textContent = pt.toFixed(1);
+}
+function showGap() { const v = Number($("gap").value) || 0; $("gap").value = v; $("gap-o").textContent = v.toFixed(1); }
+function showSize() { const v = Number($("size").value) || 6; $("size-r").value = v; $("size-o").textContent = v.toFixed(1); }
+function note(t) { $("size-note").textContent = t; }
+function onSize(v, fromSlider) {                       // user picked a character size
+  const sz = Math.min(20, Math.max(3, r1(v || 6)));
+  $("size").value = sz; showSize();
+  if (Number($("pitch").value) < sz * MIN_RATIO) {
+    $("pitch").value = Math.round(sz * RATIO * 100) / 100; showLines();
+    note(`字 ${sz} mm 要留出行距 ${$("pitch").value} mm，这一页现在排 ${$("lines").value} 行。`);
+  } else { showLines(); note(""); }
+}
+function fitSize(why) {                                // line spacing was set by the user: shrink the characters if they don't fit
+  const pt = Number($("pitch").value), sz = Number($("size").value);
+  if (sz * MIN_RATIO > pt) {
+    const fit = Math.max(3, Math.floor((pt / MIN_RATIO) * 10) / 10);
+    $("size").value = fit; showSize();
+    note(`${why}行距只有 ${pt} mm，字大小自动缩到 ${fit} mm，免得上下两行叠在一起。`);
+  } else note("");
+}
+$("gap").addEventListener("input", showGap);
+$("size-r").addEventListener("input", () => { onSize(Number($("size-r").value), true); $("preset").value = "custom"; refresh(); });
+$("size").addEventListener("input", () => { if (Number($("size").value) >= 3) onSize(Number($("size").value)); });
+$("lines").addEventListener("input", () => {
+  const n = Math.round(Number($("lines").value));
+  if (n < 2) return;
+  const pt = Math.round((usableH() / (n - 1)) * 100) / 100;
+  if (pt <= 0) return;
+  $("pitch").value = pt; $("preset").value = "custom";
+  fitSize(`一页 ${n} 行，`); refresh();
+});
+$("pitch").addEventListener("input", () => { showLines(); fitSize(""); });
+$("pitch-r").addEventListener("input", () => {
+  $("pitch").value = Math.round(Number($("pitch-r").value) * 10) / 10; $("preset").value = "custom";
+  showLines(); note(""); refresh();
+});
+for (const id of ["height", "top", "bottom"]) $(id).addEventListener("input", showLines);
+
+for (const id of ["text", "hand", "mess", ...FIELDS]) $(id).addEventListener("input", () => { if (id !== "text" && id !== "hand" && id !== "mess") $("preset").value = "custom"; page = id === "text" ? page : page; refresh(); });
 
 // ---------------------------------------------------------------- machine
 async function loadPorts() {
@@ -277,12 +329,12 @@ async function loadFonts() {
   await Promise.all([loadPresets(), loadFonts()]);
   const saved = JSON.parse(localStorage.getItem(SAVE_KEY) || "null");
   if (saved) {
-    fill(saved); $("text").value = saved.text || ""; $("hand").value = saved.hand ?? 1;
+    fill(saved); $("text").value = saved.text || ""; $("hand").value = saved.hand ?? 1; $("mess").value = saved.mess ?? 1;
     $("preset").value = saved.preset ?? "custom";
     pickers.forEach((p) => { const v = saved[p.sel.id]; if (v) p.render(v); });
     for (const id of FONT_IDS) if (saved[id]) $(id).value = saved[id];
   } else {
-    fill({ indent: 2, ...presetList[0] }); $("preset").value = 0;
+    fill({ indent: 2, gap: 0, ...presetList[0] }); $("preset").value = 0;
     $("text").value = "永字八法，写字台第一次试写。\n小抄铺的第一台写字机，从今天开始用自己的软件写字。";
   }
   pickers.forEach((p) => { p.render(p.sel.value); p.sync(); });
@@ -371,7 +423,7 @@ $("fmt").addEventListener("click", (ev) => {
   if (ev.target.closest("[data-x]")) { closeFmt(); return; }
   const b = ev.target.closest("[data-a]"); if (!b || cur === null) return;
   const p = cur, o = paraAt(p), t = $("text").value, a = b.dataset.a;
-  const keepBody = $("fmt-text") ? $("fmt-text").value.replace(/\n+/g, " ").trim() : o.body;
+  const keepBody = $("fmt-text") ? $("fmt-text").value.replace(/\r/g, "").trim() : o.body;
   if (a === "c" || a === "r") setPara(p, { align: o.align === a ? "" : a, body: keepBody });
   else if (a === "l") setPara(p, { align: "", indent: undefined, body: keepBody });
   else if (a === "i-" || a === "i+") {
@@ -384,7 +436,7 @@ $("fmt").addEventListener("click", (ev) => {
 });
 $("fmt").addEventListener("change", (ev) => {
   if (ev.target.id !== "fmt-text" || cur === null) return;
-  setPara(cur, { align: paraAt(cur).align, indent: paraAt(cur).indent, body: ev.target.value.replace(/\n+/g, " ").trim() });
+  setPara(cur, { align: paraAt(cur).align, indent: paraAt(cur).indent, body: ev.target.value.replace(/\r/g, "").trim() });
 });
 document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeFmt(); });
 

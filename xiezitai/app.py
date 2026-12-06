@@ -80,7 +80,9 @@ class Job(BaseModel):
     pitch: float = Field(gt=2, le=40)
     size: float = Field(gt=1.5, le=30)
     indent: int = Field(default=2, ge=0, le=8)
+    gap: float = Field(default=0.0, ge=-3, le=20)   # extra gap between characters, mm
     hand: float = Field(default=1.0, ge=0, le=2.5)   # 0 = perfectly regular, 1 = default, 2 = very loose
+    mess: float = Field(default=1.0, ge=0, le=4)      # how loosely the characters sit in a line (height, size, tilt, gaps)
     seed: int = 1
     page: int = Field(default=1, ge=1)
     req: str = Field(default="", max_length=40)   # preview request id, lets the page ask how far along it is
@@ -104,11 +106,18 @@ def build(job: Job):
     if job.width > m.travel_x or job.height > m.travel_y:
         raise HTTPException(400, f"纸张 {job.width:g}×{job.height:g} 毫米超出了机器行程 {m.travel_x:g}×{m.travel_y:g} 毫米")
     page = Page(width=job.width, height=job.height, left=job.left, right=job.right, top=job.top,
-                bottom=job.bottom, line_pitch=job.pitch, size=job.size, indent=job.indent)
+                bottom=job.bottom, line_pitch=max(job.pitch, job.size * 1.2), size=job.size, indent=job.indent, gap=job.gap)   # lines never overlap
     base = Hand()
     k = job.hand
-    hand = Hand(size=base.size * k, spacing=base.spacing * k, rotate=base.rotate * k, xscale=base.xscale * k,
-                baseline=base.baseline * k, drift=base.drift * k, line_start=base.line_start * k,
+    # "Messy" arrangement only moves characters up and down, tilts them a little and makes some smaller:
+    # every character stays inside its own column, so nothing drifts sideways into its neighbour.
+    over = max(0.0, job.mess - 1)
+    # 笔迹 (hand) shapes each stroke; 排列 (mess) alone decides how far characters stray from a tidy line.
+    m_ = job.mess
+    side = min(m_, 1.0)       # sideways looseness stops at the default so characters never leave their column
+    hand = Hand(size=base.size * side, spacing=base.spacing * side, rotate=min(base.rotate * m_, 6.0), xscale=base.xscale * k,
+                baseline=base.baseline * (m_ if m_ <= 1 else 1 + 2 * over),
+                drift=base.drift * m_, line_start=base.line_start * side, shrink=min(0.25, 0.08 * over),
                 slant=base.slant * min(k, 1.5), wobble=base.wobble * k, seed=job.seed)
     fs = fontset(*job_fonts(job))
     prog = None
@@ -128,6 +137,17 @@ def build(job: Job):
             prog["done"] = prog["total"]
         fs.flush()
     return m, page, pages
+
+
+def pen_origin(page: Page) -> tuple[float, float]:
+    """Where the pen sits before a job: the top-left corner of the dashed writing frame in the preview."""
+    return page.left, page.top - page.size * 0.6
+
+
+def from_origin(strokes, page: Page):
+    """Paper coordinates -> coordinates relative to the pen's starting corner (what the machine gets)."""
+    ox, oy = pen_origin(page)
+    return [[(x - ox, y - oy) for x, y in st] for st in strokes]
 
 
 def svg_page(page: Page, chars) -> str:
@@ -156,7 +176,7 @@ def svg_page(page: Page, chars) -> str:
         if ch.ch and ch.src >= 0:
             out.append(f'<rect class="hit" x="{ch.x:.2f}" y="{ch.y - top:.2f}" width="{ch.w:.2f}" height="{page.line_pitch:g}" data-p="{ch.par}" data-s="{ch.src}"/>')
     out.append("</g>")
-    out.append('<circle cx="0" cy="0" r="2.2" class="origin"/>')
+    out.append(f'<circle cx="{pen_origin(page)[0]:.2f}" cy="{pen_origin(page)[1]:.2f}" r="2.2" class="origin"/>')
     out.append("</svg>")
     return "".join(out)
 
@@ -256,7 +276,7 @@ def preview_progress(req: str):
 def preview(job: Job):
     m, page, pages = build(job)
     i = min(job.page, len(pages)) - 1
-    strokes = order_strokes(pages[i])
+    strokes = from_origin(order_strokes(pages[i]), page)
     _, st = to_gcode(strokes, m)
     chars = sum(1 for c in pages[i] if c.strokes)
     fs = fontset(*job_fonts(job))
@@ -425,7 +445,7 @@ def touch():
 def write(job: Job):
     m, page, pages = build(job)
     i = min(job.page, len(pages)) - 1
-    code, _ = to_gcode(order_strokes(pages[i]), m, title=f"第 {i + 1}/{len(pages)} 页")
+    code, _ = to_gcode(from_origin(order_strokes(pages[i]), page), m, title=f"第 {i + 1}/{len(pages)} 页")
     try:
         writer.start(code.splitlines(), f"第 {i + 1}/{len(pages)} 页")
     except Exception as e:  # noqa: BLE001

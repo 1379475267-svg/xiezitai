@@ -201,3 +201,4 @@ summary { cursor: pointer; font-size: 14px; color: var(--brown); margin-bottom: 
 .rig em { position: absolute; left: 0; bottom: 0; height: 3px; background: var(--caramel); }
 .rig.add { justify-content: center; border-style: dashed; color: var(--brown); font-size: 18px; padding: 4px; }
 @keyframes livepulse { 0%, 100% { box-shadow: 0 0 0 0 #c08a5b88; } 50% { box-shadow: 0 0 0 5px #c08a5b00; } }
+.hint:empty { display: none; }

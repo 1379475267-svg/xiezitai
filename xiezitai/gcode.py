@@ -146,7 +146,7 @@ def to_gcode(strokes: list[list[tuple[float, float]]], m: Machine, title: str = 
     pen_up()                            # lift first: the pen may still be resting on the paper
     if m.set_zero_at_start:
         # only X/Y: Z keeps the zero set at connect, so the touch height found by 笔高定位 stays valid
-        out.append("G10 L20 P1 X0 Y0 ; here = paper top-left")
+        out.append("G10 L20 P1 X0 Y0 ; here = top-left corner of the writing frame")
 
     pos = (0.0, 0.0)  # paper coords of the pen, assume we start at the paper origin
     down = False

@@ -26,6 +26,7 @@ class Page:
     line_pitch: float = 9.0        # distance between lines (ruled paper spacing)
     size: float = 6.2              # character height in mm
     indent: int = 2                # characters to indent each paragraph
+    gap: float = 0.0               # extra space between characters in mm (negative = tighter)
 
 
 @dataclass
@@ -40,6 +41,7 @@ class Hand:
     line_start: float = 1.2       # mm the first character of a line moves left/right
     slant: float = 4.0            # degrees the whole hand leans to the right
     wobble: float = 0.12          # mm of tremor added along each stroke
+    shrink: float = 0.0           # extra size jitter that only makes characters smaller, so they never leave their column
     seed: int | None = None
 
 
@@ -133,7 +135,7 @@ def lay_out(text: str, glyphs: GlyphCache, page: Page, hand: Hand) -> list[list[
         width = sum(c[1] for c in cur)
         for i, ch in enumerate(para):
             g = glyphs.get(ch, para, i)
-            adv = g.advance * unit * (1 + rnd.uniform(-hand.spacing, hand.spacing) * 0.5)
+            adv = g.advance * unit * (1 + rnd.uniform(-hand.spacing, hand.spacing) * 0.5) + page.gap
             if width + adv > usable and cur and ch not in NO_LINE_START:
                 lines.append((cur, align, start))
                 cur, width = [], 0.0
@@ -162,7 +164,7 @@ def lay_out(text: str, glyphs: GlyphCache, page: Page, hand: Hand) -> list[list[
                 continue
             t = (x - page.left) / usable if usable else 0
             y = base_y + drift_end * t + rnd.uniform(-hand.baseline, hand.baseline)
-            k = unit * (1 + rnd.uniform(-hand.size, hand.size))
+            k = unit * (1 + rnd.uniform(-hand.size, hand.size)) * (1 - rnd.uniform(0, hand.shrink))
             kx = k * (1 + rnd.uniform(-hand.xscale, hand.xscale))
             a = math.radians(rnd.uniform(-hand.rotate, hand.rotate))
             ca, sa = math.cos(a), math.sin(a)
