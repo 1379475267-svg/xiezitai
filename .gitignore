@@ -1,0 +1,13 @@
+.venv/
+__pycache__/
+*.pyc
+dist/
+build/
+build.log
+glyphcache/
+out/
+installer/Output/
+installer/build.log
+grbl-backup.json
+machine-m*.json
+machines.json

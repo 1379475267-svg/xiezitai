@@ -1,0 +1,183 @@
+"""Lay text out on a page and give it a human hand.
+
+Everything here is in millimetres on the paper, origin at the top-left corner, y down.
+The randomness follows the same ideas the commercial writer software exposes
+(size / spacing / rotation / scale jitter, baseline drift, ragged line starts),
+but the implementation is our own.
+"""
+from __future__ import annotations
+
+import math
+import re
+import random
+from dataclasses import dataclass, field
+
+from . import skeleton as S
+
+
+@dataclass
+class Page:
+    width: float = 210.0
+    height: float = 297.0
+    left: float = 22.0
+    right: float = 18.0
+    top: float = 28.0
+    bottom: float = 20.0
+    line_pitch: float = 9.0        # distance between lines (ruled paper spacing)
+    size: float = 6.2              # character height in mm
+    indent: int = 2                # characters to indent each paragraph
+
+
+@dataclass
+class Hand:
+    """How 'human' the writing looks. 0 everywhere gives a perfectly regular page."""
+    size: float = 0.06            # ± relative character size
+    spacing: float = 0.10         # ± relative gap between characters
+    rotate: float = 2.5           # ± degrees per character
+    xscale: float = 0.05          # ± horizontal squash/stretch
+    baseline: float = 0.35        # ± mm each character sits above/below the line
+    drift: float = 0.6            # mm the line wanders over its length
+    line_start: float = 1.2       # mm the first character of a line moves left/right
+    slant: float = 4.0            # degrees the whole hand leans to the right
+    wobble: float = 0.12          # mm of tremor added along each stroke
+    seed: int | None = None
+
+
+# Punctuation that must not start a line (it hangs on the previous one instead).
+TAGS = re.compile(r"^(?:【(?:居中|右对齐|缩进\d+)】)+")
+NO_LINE_START = set("，。、；：？！）》」』”’,.;:?!)")
+
+
+@dataclass
+class Placed:
+    ch: str
+    strokes: list = field(default_factory=list)   # polylines in mm
+    # Where this came from, so the preview can be clicked and edited: src = index of the character in the
+    # source text, par = index where its paragraph starts, (x, y, w) = its cell on the sheet in mm.
+    src: int = -1
+    par: int = -1
+    x: float = 0.0
+    y: float = 0.0
+    w: float = 0.0
+    row_w: float = 0.0   # for blank lines: how wide the clickable row is
+
+
+class GlyphCache:
+    def __init__(self, font_path: str):
+        self.font = S.load_font(font_path)
+        self.cache: dict[str, S.Glyph] = {}
+
+    def get(self, ch: str) -> S.Glyph:
+        if ch not in self.cache:
+            self.cache[ch] = S.glyph(self.font, ch)
+        return self.cache[ch]
+
+
+def _tremor(pts, amount, rnd):
+    if amount <= 0 or len(pts) < 2:
+        return pts
+    # Low-frequency wobble: random offsets at a few anchors, interpolated along the stroke.
+    n = len(pts)
+    anchors = max(2, n // 6)
+    offs = [(rnd.gauss(0, amount), rnd.gauss(0, amount)) for _ in range(anchors + 1)]
+    out = []
+    for i, (x, y) in enumerate(pts):
+        t = i / (n - 1) * anchors
+        k = min(int(t), anchors - 1)
+        f = t - k
+        ox = offs[k][0] * (1 - f) + offs[k + 1][0] * f
+        oy = offs[k][1] * (1 - f) + offs[k + 1][1] * f
+        out.append((x + ox, y + oy))
+    return out
+
+
+def lay_out(text: str, glyphs: GlyphCache, page: Page, hand: Hand) -> list[list[Placed]]:
+    """Returns pages, each a list of placed characters with their strokes in mm."""
+    rnd = random.Random(hand.seed)
+    if hasattr(glyphs, "set_doc"):
+        glyphs.set_doc(text)
+    unit = page.size / S.EM                     # mm per glyph unit
+    usable = page.width - page.left - page.right
+    lines_per_page = int((page.height - page.top - page.bottom) // page.line_pitch) + 1
+
+    # 1. break into lines of (char, advance_mm, glyph, source index). A paragraph may start with format
+    #    tags typed by the preview toolbar: 【居中】 【右对齐】 【缩进N】 (N characters, 0 = none).
+    lines: list[tuple[list, str, int]] = []      # (cells, alignment, paragraph start in text)
+    offset = 0
+    for raw in text.replace("\r", "").split("\n"):
+        start = offset
+        offset += len(raw) + 1
+        lead = len(raw) - len(raw.lstrip())
+        para = raw.strip()
+        tags = TAGS.match(para)
+        align, indent = "", page.indent
+        base = start + lead
+        if tags:
+            for t in re.findall(r"【(.*?)】", tags.group(0)):
+                if t == "居中":
+                    align = "c"
+                elif t == "右对齐":
+                    align = "r"
+                else:
+                    indent = int(t[2:])
+            cut = len(tags.group(0))
+            rest = para[cut:]
+            base += cut + (len(rest) - len(rest.lstrip()))
+            para = rest.strip()
+        if not para:
+            lines.append(([], "", start))
+            continue
+        if align:
+            indent = 0
+        cur: list = [("", page.size * indent, None, -1)] if indent else []
+        width = sum(c[1] for c in cur)
+        for i, ch in enumerate(para):
+            g = glyphs.get(ch, para, i)
+            adv = g.advance * unit * (1 + rnd.uniform(-hand.spacing, hand.spacing) * 0.5)
+            if width + adv > usable and cur and ch not in NO_LINE_START:
+                lines.append((cur, align, start))
+                cur, width = [], 0.0
+            cur.append((ch, adv, g, base + i))
+            width += adv
+        lines.append((cur, align, start))
+
+    # 2. place each character with its own jitter
+    pages: list[list[Placed]] = [[]]
+    row = 0
+    shear = math.tan(math.radians(hand.slant))
+    for line, align, par in lines:
+        if row >= lines_per_page:
+            pages.append([])
+            row = 0
+        base_y = page.top + row * page.line_pitch
+        x = page.left + rnd.uniform(-hand.line_start, hand.line_start)
+        if align:
+            used = sum(c[1] for c in line)
+            x += (usable - used) / (2 if align == "c" else 1)
+        pages[-1].append(Placed("", [], src=par if not line else -1, par=par, x=page.left, y=base_y, w=0, row_w=usable))
+        drift_end = rnd.uniform(-hand.drift, hand.drift)
+        for ch, adv, g, src in line:
+            if not ch:
+                x += adv
+                continue
+            t = (x - page.left) / usable if usable else 0
+            y = base_y + drift_end * t + rnd.uniform(-hand.baseline, hand.baseline)
+            k = unit * (1 + rnd.uniform(-hand.size, hand.size))
+            kx = k * (1 + rnd.uniform(-hand.xscale, hand.xscale))
+            a = math.radians(rnd.uniform(-hand.rotate, hand.rotate))
+            ca, sa = math.cos(a), math.sin(a)
+            cx = g.advance / 2
+            placed = Placed(ch, [], src=src, par=par, x=x, y=base_y, w=adv)
+            for st in g.strokes:
+                pts = []
+                for gx, gy in st:
+                    # rotate about the character centre, lean, then scale into mm
+                    rx = (gx - cx) * ca - gy * sa
+                    ry = (gx - cx) * sa + gy * ca
+                    rx -= ry * shear
+                    pts.append((x + adv / 2 + rx * kx, y + ry * k))
+                placed.strokes.append(_tremor(pts, hand.wobble, rnd))
+            pages[-1].append(placed)
+            x += adv
+        row += 1
+    return pages

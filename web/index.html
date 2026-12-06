@@ -1,0 +1,196 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>写字台 · 小抄铺</title>
+<link rel="stylesheet" href="/static/style.css?v=4">
+</head>
+<body>
+<header class="top">
+  <span id="mascot"></span>
+  <div class="brand"><h1>写字台</h1><p>小抄铺的写字机 · 见字如面</p></div>
+  <span class="conn" id="conn-badge">未连接</span>
+  <span class="deco cloud" data-d="cloud"></span><span class="deco h1" data-d="heart"></span><span class="deco s1" data-d="sparkle"></span>
+</header>
+
+<main class="desk">
+  <!-- left: what to write and on what paper -->
+  <section class="panel"><span class="tape"></span><span class="tape r dots"></span>
+<div class="pin">
+    <h2>要写的文字<span class="doodle" data-d="note"></span></h2>
+    <details class="importer" id="importer">
+      <summary>导入订单码 <small>从小抄铺后台复制来的</small></summary>
+      <textarea id="code-in" spellcheck="false" placeholder="把 XZT1: 开头的订单码粘贴到这里，自动导入文字、字体和客户要求"></textarea>
+      <button class="ghost small" id="code-go">导入</button>
+    </details>
+    <div class="ordercard" id="ordercard" hidden></div>
+    <textarea id="text" spellcheck="false" placeholder="把要抄的文字粘贴到这里…"></textarea>
+    <p class="hint" id="count">0 字</p>
+
+    <h2>字体 <small>小抄铺精选 · 点开能看到每种字体写出来的样子</small><span class="doodle" data-d="pen"></span></h2>
+    <label class="hint allfonts"><input type="checkbox" id="all-fonts"> 显示全部字体（含未精选的）</label>
+    <div class="fp" data-kind="zh">
+      <div class="fp-title">中文（汉字）</div>
+      <select id="font_zh" hidden></select>
+      <button type="button" class="fp-btn"></button>
+      <div class="fp-list" hidden></div>
+    </div>
+    <div class="fp" data-kind="en">
+      <div class="fp-title">英文</div>
+      <select id="font_en" hidden></select>
+      <button type="button" class="fp-btn"></button>
+      <div class="fp-list" hidden></div>
+    </div>
+    <div class="fp" data-kind="de">
+      <div class="fp-title">德文</div>
+      <select id="font_de" hidden></select>
+      <button type="button" class="fp-btn"></button>
+      <div class="fp-list" hidden></div>
+    </div>
+    <div class="fp" data-kind="ja">
+      <div class="fp-title">日文（假名）</div>
+      <select id="font_ja" hidden></select>
+      <button type="button" class="fp-btn"></button>
+      <div class="fp-list" hidden></div>
+    </div>
+    <div class="fp" data-kind="ko">
+      <div class="fp-title">韩文（谚文）</div>
+      <select id="font_ko" hidden></select>
+      <button type="button" class="fp-btn"></button>
+      <div class="fp-list" hidden></div>
+    </div>
+    <div class="fp" data-kind="ru">
+      <div class="fp-title">俄文（西里尔字母）</div>
+      <select id="font_ru" hidden></select>
+      <button type="button" class="fp-btn"></button>
+      <div class="fp-list" hidden></div>
+    </div>
+    <p class="hint">预览里画的是机器真正会走的笔迹。带“单线”的是写字机专用字体，一笔一条线，最干净。日文段落里的汉字会跟着日文字体；英文和德文按段落自动判断（有 ä ö ü ß 或常见德语单词的段落按德文）。</p>
+
+    <h2>纸张<span class="doodle" data-d="paper"></span></h2>
+    <div class="row">
+      <select id="preset"></select>
+      <button class="ghost small" id="save-preset" title="把当前尺寸存成一个预设">存为预设</button>
+    </div>
+    <div class="grid2">
+      <label>宽 <input type="number" id="width" step="1"> <i>mm</i></label>
+      <label>高 <input type="number" id="height" step="1"> <i>mm</i></label>
+      <label>左边距 <input type="number" id="left" step="0.5"> <i>mm</i></label>
+      <label>右边距 <input type="number" id="right" step="0.5"> <i>mm</i></label>
+      <label>首行位置 <input type="number" id="top" step="0.5"> <i>mm</i></label>
+      <label>下边距 <input type="number" id="bottom" step="0.5"> <i>mm</i></label>
+      <label>行距 <input type="number" id="pitch" step="0.1"> <i>mm</i></label>
+      <label>字高 <input type="number" id="size" step="0.1"> <i>mm</i></label>
+      <label>首行缩进 <input type="number" id="indent" step="1" min="0" max="8"> <i>字</i></label>
+    </div>
+    <p class="hint">行距填纸上横线的间距（量 10 行的高度再除以 10 最准）。</p>
+
+    <h2>手写感<span class="doodle" data-d="heart"></span></h2>
+    <label class="slider">工整 <input type="range" id="hand" min="0" max="2.5" step="0.1" value="1"> 随性</label>
+    <button class="ghost small" id="reseed">换一种写法</button>
+  </div></section>
+
+  <!-- middle: the page -->
+  <section class="preview">
+    <div class="pager">
+      <button class="ghost small" id="prev">‹</button>
+      <span id="page-label">第 1 / 1 页</span>
+      <button class="ghost small" id="next">›</button>
+      <span class="stats" id="stats"></span>
+    </div>
+    <div class="pv-progress" id="pv-progress" hidden><div class="pv-track"><i id="pv-bar"></i></div><span id="pv-text">正在生成预览…</span></div>
+    <div class="sheetcard"><span class="tape dots"></span>
+      <div class="fmt" id="fmt" hidden></div><div class="paper-wrap" id="paper"></div></div>
+    <p class="hint center">点预览里的任意一行或一个字，可以改字、居中、缩进、空行。红点是起点：开始写之前，把笔尖移到纸上的这个角。</p>
+  </section>
+
+  <!-- right: the machine -->
+  <section class="panel"><span class="tape"></span><span class="tape r dots"></span>
+<div class="pin">
+    <h2>我的写字机<small>点一台，下面就控制哪一台</small><span class="doodle" data-d="house"></span></h2>
+    <div class="fleet" id="fleet"></div>
+    <div class="row"><button class="ghost small" id="rename-rig">改名</button><button class="ghost small" id="remove-rig">移除这台</button></div>
+    <h2>连接这一台<span class="doodle" data-d="chat"></span></h2>
+    <div class="row">
+      <select id="port"></select>
+      <button id="connect">连接</button>
+    </div>
+    <p class="hint" id="machine-info">未连接</p>
+
+    <h2>对位 <small>把笔尖移到纸的起点</small><span class="doodle" data-d="sparkle"></span></h2>
+    <div class="jog">
+      <span></span><button data-jog="0,-1" title="往上">↑</button><span></span>
+      <button data-jog="-1,0" title="往左">←</button>
+      <select id="step"><option>1</option><option selected>5</option><option>10</option><option>20</option></select>
+      <button data-jog="1,0" title="往右">→</button>
+      <span></span><button data-jog="0,1" title="往下（朝你）">↓</button><span></span>
+    </div>
+    <p class="hint center">方向按纸面来：↑ 是纸的上方，↓ 是朝你。也可以用键盘方向键。</p>
+    <h2>笔高定位 <small>每次开机写之前做一次</small><span class="doodle" data-d="pen"></span></h2>
+    <div class="zjog">
+      <button data-z="-1" title="笔往上">笔 ↑</button>
+      <select id="zstep"><option>0.1</option><option selected>0.2</option><option>0.5</option><option>1</option></select>
+      <button data-z="1" title="笔往下">笔 ↓</button>
+    </div>
+    <button class="ghost wide" id="touch">笔尖刚好碰到纸了，记住这个高度</button>
+    <p class="hint" id="touch-info">一点一点把笔往下降，碰到纸就停，然后点上面的按钮。（也可以用 PageUp / PageDown）</p>
+    <div class="row">
+      <button class="ghost" id="pen-down">落笔试试</button>
+      <button class="ghost" id="pen-up">抬笔</button>
+    </div>
+
+    <h2>机器模式 <small>速度、笔压、加速度一起存</small><span class="doodle" data-d="sparkle"></span></h2>
+    <div class="row"><select id="profile"></select><button class="ghost small" id="apply-profile">应用</button></div>
+    <div class="row"><button class="ghost small" id="save-profile">把现在的设置存为模式</button><button class="ghost small" id="del-profile">删除</button></div>
+    <p class="hint" id="profile-info">模式里包括书写速度、空走速度、下压、抬笔高度、停顿、曲线精度和机器加速度。笔高定位不在里面，开机后仍要做一次。</p>
+
+    <h2>写字<span class="doodle" data-d="chat"></span></h2>
+    <div class="speed">
+      <input type="range" id="speed" min="1000" max="12000" step="100" data-m="draw_feed">
+      <div class="speed-zones"><i class="z-ok"></i><i class="z-warn"></i><i class="z-bad"></i></div>
+      <div class="speed-marks"><span style="left:0">1000</span><span style="left:27.27%">4000<br>墨色变浅</span><span style="left:63.64%">8000<br>基本不再变快</span><span style="left:100%">12000</span></div>
+    </div>
+    <p class="hint" id="speed-info">书写速度</p>
+    <button class="primary" id="write">开始写这一页 ✎</button>
+    <div class="row">
+      <button class="ghost" id="pause">暂停</button>
+      <button class="ghost" id="resume">继续</button>
+      <button class="danger" id="stop">停止</button>
+    </div>
+    <div class="progress"><i id="bar"></i></div>
+    <p class="hint" id="job-info">还没开始</p>
+
+    <details>
+      <summary>机器参数</summary>
+      <div class="grid2" id="machine-form">
+        <label>抬笔 Z <input type="number" step="0.1" data-m="z_up"></label>
+        <label>落笔 Z <input type="number" step="0.1" data-m="z_down"></label>
+        <label>下压 mm <input type="number" step="0.1" data-m="press"></label>
+        <label>抬笔离纸 mm <input type="number" step="0.1" data-m="lift"></label>
+        <label>空走速度 <input type="number" step="100" data-m="travel_feed"></label>
+        <label>抬落笔速度 <input type="number" step="100" data-m="z_feed"></label>
+        <label></label>
+        <label>落笔停顿 s <input type="number" step="0.01" data-m="pen_down_delay"></label>
+        <label>抬笔停顿 s <input type="number" step="0.01" data-m="pen_up_delay"></label>
+      </div>
+      <button class="ghost small" id="save-machine">保存参数</button>
+      <h2>机器加速度 <small>写进控制板，连着机器才能改</small></h2>
+      <div class="grid2">
+        <label>平面加速度 <input type="number" step="500" id="acc-xy"> <i>mm/s²</i></label>
+        <label>抬落笔加速度 <input type="number" step="500" id="acc-z"> <i>mm/s²</i></label>
+      </div>
+      <div class="row"><button class="ghost small" id="read-acc">读取</button><button class="ghost small" id="save-acc">写入机器</button></div>
+      <p class="hint" id="acc-info">加速度越大，每次停下、起步越快。太大会“丢步”：字形走样、位置跑偏，那就调回小一点。</p>
+      <p class="hint">落笔 Z 越大笔压得越重；“下压”是笔高定位后再往下压多少，写得断断续续就加大一点。速度单位是毫米/分钟。</p>
+    </details>
+  </div></section>
+</main>
+
+<p class="foot">小抄铺 · 写字台 · 一笔一画，见字如面</p>
+<div class="foot trio"><span data-d="heart"></span><span data-d="sparkle"></span><span data-d="heart"></span></div>
+<div class="toast" id="toast" hidden></div>
+<script src="/static/shop.js?v=4"></script>
+<script src="/static/app.js?v=4"></script>
+</body>
+</html>
