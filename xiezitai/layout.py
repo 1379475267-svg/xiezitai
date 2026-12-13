@@ -12,6 +12,8 @@ import re
 import random
 from dataclasses import dataclass, field
 
+from . import mathtex
+from . import shorthand
 from . import skeleton as S
 
 
@@ -48,6 +50,25 @@ class Hand:
 # Punctuation that must not start a line (it hangs on the previous one instead).
 TAGS = re.compile(r"^(?:【(?:居中|右对齐|缩进\d+)】)+")
 NO_LINE_START = set("，。、；：？！）》」』”’,.;:?!)")
+# $formula$ sits in the line, $$formula$$ gets a centred line of its own. LaTeX syntax, see mathtex.py.
+MATH = re.compile(r"\$\$(.+?)\$\$|\$([^$]+?)\$")
+FORMULA = "∑"           # what a placed formula calls itself (preview click targets need a character)
+
+
+def _formula(latex: str, display: bool, glyphs, para: str, size: float, usable: float, pitch: float):
+    """Typeset one formula, shrunk if it is wider than the line. None if it cannot be parsed."""
+    base = getattr(glyphs, "fallback", None)     # 文楷 has every math symbol; handwriting fonts do not
+
+    def get(ch):
+        if base is None or "\u4e00" <= ch <= "\u9fff":
+            return glyphs.get(ch, para, 0)
+        return base.raw(ch)
+
+    try:
+        box = mathtex.layout(latex, size, get, display, pitch)
+    except mathtex.MathError:
+        return None
+    return box.scaled(usable / box.w) if box.w > usable else box
 
 
 @dataclass
@@ -62,6 +83,7 @@ class Placed:
     y: float = 0.0
     w: float = 0.0
     row_w: float = 0.0   # for blank lines: how wide the clickable row is
+    bad: bool = False    # part of a formula that could not be typeset (written out as typed)
 
 
 class GlyphCache:
@@ -93,7 +115,16 @@ def _tremor(pts, amount, rnd):
     return out
 
 
-def lay_out(text: str, glyphs: GlyphCache, page: Page, hand: Hand) -> list[list[Placed]]:
+def _dense(pts, step: float = 1.0):
+    """Add points along long straight runs (fraction bars, brackets) so the tremor can bend them."""
+    out = [pts[0]]
+    for (x0, y0), (x1, y1) in zip(pts, pts[1:]):
+        n = max(1, int(math.hypot(x1 - x0, y1 - y0) / step))
+        out += [(x0 + (x1 - x0) * k / n, y0 + (y1 - y0) * k / n) for k in range(1, n + 1)]
+    return out
+
+
+def lay_out(text: str, glyphs: GlyphCache, page: Page, hand: Hand, math_mode: bool = False) -> list[list[Placed]]:
     """Returns pages, each a list of placed characters with their strokes in mm."""
     rnd = random.Random(hand.seed)
     if hasattr(glyphs, "set_doc"):
@@ -106,13 +137,35 @@ def lay_out(text: str, glyphs: GlyphCache, page: Page, hand: Hand) -> list[list[
     #    tags typed by the preview toolbar: 【居中】 【右对齐】 【缩进N】 (N characters, 0 = none).
     lines: list[tuple[list, str, int]] = []      # (cells, alignment, paragraph start in text)
     offset = 0
-    for raw in text.replace("\r", "").split("\n"):
-        start = offset
+    bad: set[int] = set()                        # source positions of formulas that could not be typeset
+    raws = text.replace("\r", "").split("\n")
+    n = 0
+    while n < len(raws):
+        raw, start = raws[n], offset
+        block = shorthand.block(raws, n) if math_mode else None
+        if block:                                # 分段函数 / 表格 written over several lines
+            used, column, number, latex = block
+            box = _formula(latex, False, glyphs, raw, page.size, usable, page.line_pitch)
+            if box is not None:
+                cells, width = [], 0.0
+                for i, ch in enumerate(number + " " if number else ""):
+                    g = glyphs.get(ch, raw, i)
+                    cells.append((ch, g.advance * unit + page.gap, g, start + i))
+                    width += cells[-1][1]
+                if width + box.w > usable:
+                    box = box.scaled((usable - width) / box.w)
+                cells.append((FORMULA, box.w, box, start + column))
+                lines.append((cells, "", start))
+                offset += sum(len(r) + 1 for r in raws[n:n + used])
+                n += used
+                continue
+            bad.add(start + column)
+        n += 1
         offset += len(raw) + 1
         lead = len(raw) - len(raw.lstrip())
         para = raw.strip()
         tags = TAGS.match(para)
-        align, indent = "", page.indent
+        align, indent = "", 0 if math_mode else page.indent      # homework is written flush left
         base = start + lead
         if tags:
             for t in re.findall(r"【(.*?)】", tags.group(0)):
@@ -133,24 +186,60 @@ def lay_out(text: str, glyphs: GlyphCache, page: Page, hand: Hand) -> list[list[
             indent = 0
         cur: list = [("", page.size * indent, None, -1)] if indent else []
         width = sum(c[1] for c in cur)
+        # start -> (end, latex, on its own line)
+        formulas = {m.start(): (m.end(), m.group(1) or m.group(2), m.group(1) is not None) for m in MATH.finditer(para)}
+        if math_mode:
+            for a, z, latex in shorthand.spans(para):
+                formulas.setdefault(a, (z, latex, False))
+        skip = 0
         for i, ch in enumerate(para):
-            g = glyphs.get(ch, para, i)
+            if i < skip:
+                continue
+            m = formulas.get(i)
+            if m:
+                end, latex, display = m
+                box = _formula(latex, display, glyphs, para, page.size, usable, page.line_pitch)
+                if box is None:
+                    bad.update(range(base + i, base + end))
+                if box is not None:
+                    skip = end
+                    adv = box.w + page.gap + page.size * 0.15
+                    if display:
+                        if any(c[0] for c in cur):
+                            lines.append((cur, align, start))
+                        lines.append(([(FORMULA, box.w, box, base + i)], "c", start))
+                        cur, width = [], 0.0
+                        continue
+                    if width + adv > usable and cur:
+                        lines.append((cur, align, start))
+                        cur, width = [], 0.0
+                    cur.append((FORMULA, adv, box, base + i))
+                    width += adv
+                    continue
+            g = glyphs.get(ch, para, i)          # also how a formula that does not parse shows up: as typed
             adv = g.advance * unit * (1 + rnd.uniform(-hand.spacing, hand.spacing) * 0.5) + page.gap
             if width + adv > usable and cur and ch not in NO_LINE_START:
                 lines.append((cur, align, start))
                 cur, width = [], 0.0
             cur.append((ch, adv, g, base + i))
             width += adv
-        lines.append((cur, align, start))
+        if cur:
+            lines.append((cur, align, start))
 
     # 2. place each character with its own jitter
     pages: list[list[Placed]] = [[]]
     row = 0
     shear = math.tan(math.radians(hand.slant))
     for line, align, par in lines:
-        if row >= lines_per_page:
+        # A tall formula (fraction, limits, cases) takes extra ruled lines above and below its own.
+        boxes = [c[2] for c in line if isinstance(c[2], mathtex.Box)]
+        room = page.line_pitch * 0.66      # how far a formula may reach before it takes another line
+        above = max([math.ceil((-b.top - room) / page.line_pitch) for b in boxes] + [0])
+        below = max([math.ceil((b.bot - room) / page.line_pitch) for b in boxes] + [0])
+        if row and row + above + below >= lines_per_page:
             pages.append([])
             row = 0
+        row += above
         base_y = page.top + row * page.line_pitch
         x = page.left + rnd.uniform(-hand.line_start, hand.line_start)
         if align:
@@ -164,12 +253,18 @@ def lay_out(text: str, glyphs: GlyphCache, page: Page, hand: Hand) -> list[list[
                 continue
             t = (x - page.left) / usable if usable else 0
             y = base_y + drift_end * t + rnd.uniform(-hand.baseline, hand.baseline)
+            if isinstance(g, mathtex.Box):
+                placed = Placed(ch, [], src=src, par=par, x=x, y=base_y, w=adv)
+                placed.strokes = [_tremor(_dense([(x + px, y + py) for px, py in st]), hand.wobble * 0.6, rnd) for st in g.strokes]
+                pages[-1].append(placed)
+                x += adv
+                continue
             k = unit * (1 + rnd.uniform(-hand.size, hand.size)) * (1 - rnd.uniform(0, hand.shrink))
             kx = k * (1 + rnd.uniform(-hand.xscale, hand.xscale))
             a = math.radians(rnd.uniform(-hand.rotate, hand.rotate))
             ca, sa = math.cos(a), math.sin(a)
             cx = g.advance / 2
-            placed = Placed(ch, [], src=src, par=par, x=x, y=base_y, w=adv)
+            placed = Placed(ch, [], src=src, par=par, x=x, y=base_y, w=adv, bad=src in bad)
             for st in g.strokes:
                 pts = []
                 for gx, gy in st:
@@ -181,5 +276,5 @@ def lay_out(text: str, glyphs: GlyphCache, page: Page, hand: Hand) -> list[list[
                 placed.strokes.append(_tremor(pts, hand.wobble, rnd))
             pages[-1].append(placed)
             x += adv
-        row += 1
+        row += 1 + below
     return pages

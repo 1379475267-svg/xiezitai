@@ -83,6 +83,7 @@ class Job(BaseModel):
     gap: float = Field(default=0.0, ge=-3, le=20)   # extra gap between characters, mm
     hand: float = Field(default=1.0, ge=0, le=2.5)   # 0 = perfectly regular, 1 = default, 2 = very loose
     mess: float = Field(default=1.0, ge=0, le=4)      # how loosely the characters sit in a line (height, size, tilt, gaps)
+    mode: str = "text"      # "math": homework shorthand without $ (see shorthand.py)
     seed: int = 1
     page: int = Field(default=1, ge=1)
     req: str = Field(default="", max_length=40)   # preview request id, lets the page ask how far along it is
@@ -130,7 +131,7 @@ def build(job: Job):
             _progress.pop(k, None)
         fs.on_new = lambda: prog.update(done=min(prog["done"] + 1, prog["total"]))
     try:
-        pages = lay_out(job.text, fs, page, hand)
+        pages = lay_out(job.text, fs, page, hand, math_mode=job.mode == "math")
     finally:
         fs.on_new = None
         if prog:
@@ -162,9 +163,10 @@ def svg_page(page: Page, chars) -> str:
                f'height="{H - page.top - page.bottom + page.size * 0.6:.2f}" class="margin"/>')
     out.append('<g class="ink">')
     for ch in chars:
+        mark = ' class="bad"' if ch.bad else ""
         for st in ch.strokes:
             if len(st) > 1:
-                out.append('<polyline points="' + " ".join(f"{x:.2f},{y:.2f}" for x, y in st) + '"/>')
+                out.append(f'<polyline{mark} points="' + " ".join(f"{x:.2f},{y:.2f}" for x, y in st) + '"/>')
     out.append("</g>")
     # Invisible click targets: one per row, then one per character on top, so the preview can be edited in place.
     out.append('<g class="hits">')

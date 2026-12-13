@@ -1,6 +1,7 @@
 const $ = (id) => document.getElementById(id);
 const FIELDS = ["width", "height", "left", "right", "top", "bottom", "pitch", "size", "indent", "gap"];
 const SAVE_KEY = "xiezitai-form";
+let MODE = "text";
 let page = 1, pages = 1, seed = Math.floor(Math.random() * 1e6), presetList = [], st = {};
 
 let MID = localStorage.getItem("xzt-machine") || "";   // which machine the right-hand panel is driving
@@ -19,7 +20,7 @@ const run = (fn) => async (...a) => { try { await fn(...a); } catch (e) { toast(
 
 // ---------------------------------------------------------------- form
 function job() {
-  const j = { text: $("text").value, hand: Number($("hand").value), mess: Number($("mess").value), seed, page, font_zh: $("font_zh").value, font_en: $("font_en").value, font_de: $("font_de").value, font_ja: $("font_ja").value, font_ko: $("font_ko").value, font_ru: $("font_ru").value };
+  const j = { text: $("text").value, mode: MODE, hand: Number($("hand").value), mess: Number($("mess").value), seed, page, font_zh: $("font_zh").value, font_en: $("font_en").value, font_de: $("font_de").value, font_ja: $("font_ja").value, font_ko: $("font_ko").value, font_ru: $("font_ru").value };
   for (const f of FIELDS) j[f] = Number($(f).value);
   return j;
 }
@@ -329,7 +330,8 @@ async function loadFonts() {
   await Promise.all([loadPresets(), loadFonts()]);
   const saved = JSON.parse(localStorage.getItem(SAVE_KEY) || "null");
   if (saved) {
-    fill(saved); $("text").value = saved.text || ""; $("hand").value = saved.hand ?? 1; $("mess").value = saved.mess ?? 1;
+    setMode(saved.mode || "text");
+    fill(saved); $("text").value = saved.text || "";$("hand").value = saved.hand ?? 1; $("mess").value = saved.mess ?? 1;
     $("preset").value = saved.preset ?? "custom";
     pickers.forEach((p) => { const v = saved[p.sel.id]; if (v) p.render(v); });
     for (const id of FONT_IDS) if (saved[id]) $(id).value = saved[id];
@@ -347,6 +349,44 @@ async function loadFonts() {
   draw(); poll(); setInterval(poll, 800);
 })();
 
+
+// ---------------------------------------------------------------- 文字 / 数学作业
+function setMode(mode) {
+  MODE = mode === "math" ? "math" : "text";
+  const math = MODE === "math";
+  document.querySelectorAll("#modes [data-mode]").forEach((b) => b.classList.toggle("on", b.dataset.mode === MODE));
+  $("shortbar").hidden = !math; $("math-help").hidden = !math; $("mathbar").hidden = math;
+}
+$("modes").addEventListener("click", (e) => {
+  const b = e.target.closest("[data-mode]"); if (!b || b.dataset.mode === MODE) return;
+  setMode(b.dataset.mode); refresh();
+});
+// Shorthand buttons just type at the cursor; with () the cursor lands inside the brackets.
+$("shortbar").addEventListener("click", (e) => {
+  const b = e.target.closest("[data-s]"); if (!b) return;
+  const box = $("text"), t = box.value, a = box.selectionStart, z = box.selectionEnd;
+  let ins = b.dataset.s;
+  if (ins.includes("\n") && a > 0 && t[a - 1] !== "\n") ins = "\n" + ins;     // blocks start on their own line
+  box.value = t.slice(0, a) + ins + t.slice(z);
+  const at = a + ins.length - (ins.endsWith("()") ? 1 : 0);
+  box.focus(); box.setSelectionRange(at, at);
+  box.dispatchEvent(new Event("input", { bubbles: true }));
+});
+
+// ---------------------------------------------------------------- formula buttons
+// Put a LaTeX template at the cursor, wrapping it in $…$ unless the cursor is already inside a formula.
+$("mathbar").addEventListener("click", (e) => {
+  const b = e.target.closest("[data-tex]"); if (!b) return;
+  const box = $("text"), t = box.value, a = box.selectionStart, z = box.selectionEnd;
+  const line = t.slice(t.lastIndexOf("\n", a - 1) + 1, a);
+  const inside = (line.replaceAll("$$", "$").split("$").length - 1) % 2 === 1;
+  const tex = b.dataset.tex, mark = /cases|matrix|array/.test(tex) ? "$$" : "$";
+  const ins = inside ? tex : mark + tex + mark;
+  box.value = t.slice(0, a) + ins + t.slice(z);
+  box.focus();
+  box.setSelectionRange(a + ins.length, a + ins.length);
+  box.dispatchEvent(new Event("input", { bubbles: true }));
+});
 
 // ---------------------------------------------------------------- order code import
 $("code-go").onclick = run(async () => {

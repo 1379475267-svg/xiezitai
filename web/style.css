@@ -202,3 +202,12 @@ summary { cursor: pointer; font-size: 14px; color: var(--brown); margin-bottom: 
 .rig.add { justify-content: center; border-style: dashed; color: var(--brown); font-size: 18px; padding: 4px; }
 @keyframes livepulse { 0%, 100% { box-shadow: 0 0 0 0 #c08a5b88; } 50% { box-shadow: 0 0 0 5px #c08a5b00; } }
 .hint:empty { display: none; }
+
+.mathbar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 0 0 6px; font-size: 12px; color: var(--ink-3); }
+.mathbar button { font-size: 13px; padding: 2px 10px; border-radius: 12px; border: 1px solid var(--line); background: var(--card); color: var(--ink-2); box-shadow: none; }
+.mathbar button:hover { border-color: #d9c6a8; background: #fff3e2; }
+.paper .ink polyline.bad { stroke: #c0392b; }
+.modes { display: inline-flex; margin: 0 0 8px; padding: 3px; gap: 3px; border: 1px solid var(--line); border-radius: 18px; background: var(--card); }
+.modes button { border: 0; background: none; box-shadow: none; padding: 3px 16px; border-radius: 15px; font-size: 13px; color: var(--ink-2); }
+.modes button.on { background: #fde9b8; color: var(--ink); }
+[hidden].mathbar, #math-help[hidden] { display: none; }

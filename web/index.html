@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>写字台 · 小抄铺</title>
-<link rel="stylesheet" href="/static/style.css?v=5">
+<link rel="stylesheet" href="/static/style.css?v=7">
 </head>
 <body>
 <header class="top">
@@ -25,7 +25,43 @@
       <button class="ghost small" id="code-go">导入</button>
     </details>
     <div class="ordercard" id="ordercard" hidden></div>
-    <textarea id="text" spellcheck="false" placeholder="把要抄的文字粘贴到这里…"></textarea>
+    <div class="modes" id="modes" role="tablist">
+      <button type="button" data-mode="text" class="on">文字</button>
+      <button type="button" data-mode="math">数学作业</button>
+    </div>
+    <div class="mathbar" id="shortbar" hidden>
+      <button type="button" data-s="/" title="分数：写在两边的上下">分数 /</button>
+      <button type="button" data-s="^2">平方</button>
+      <button type="button" data-s="_1">下标</button>
+      <button type="button" data-s="sqrt()">根号</button>
+      <button type="button" data-s="bar()">长横线</button>
+      <button type="button" data-s="int_0^1 ">∫</button>
+      <button type="button" data-s="lim_{x->0} ">lim</button>
+      <button type="button" data-s="sum ">∑</button>
+      <button type="button" data-s="&lt;=">≤</button>
+      <button type="button" data-s="&gt;=">≥</button>
+      <button type="button" data-s="!=">≠</button>
+      <button type="button" data-s="=&gt; ">⇒</button>
+      <button type="button" data-s="-&gt;">→</button>
+      <button type="button" data-s="oo">∞</button>
+      <button type="button" data-s="F(x,y) = {&#10;  0    x&lt;0&#10;  1    x&gt;=0&#10;}&#10;">分段</button>
+      <button type="button" data-s="表&#10;X\Y  0    1&#10;0    a    b&#10;1    c    d&#10;&#10;">表格</button>
+    </div>
+    <p class="hint" id="math-help" hidden>不用写 $ 和 LaTeX：除中文外都按公式排。分数写 <b>1/5</b>、<b>(1-a)/2</b>（紧挨着的算一组，<b>1/2 x</b> 是二分之一乘 x）；<b>x^2</b>、<b>H1</b> 是下标；<b>int_0^2</b>、<b>&lt;=</b>、<b>=&gt;</b>、<b>bar(AB)</b>。两个空格分开两个算式。分段函数以 <b>{</b> 结尾、用 <b>}</b> 收尾；表格先写一行 <b>表</b>，空行结束。</p>
+    <div class="mathbar" id="mathbar">
+      <span>插入公式</span>
+      <button type="button" data-tex="\lim_{x \to 0} ">lim</button>
+      <button type="button" data-tex="\frac{分子}{分母}">分数</button>
+      <button type="button" data-tex="x^{2}">上标</button>
+      <button type="button" data-tex="x_{1}">下标</button>
+      <button type="button" data-tex="\sqrt{x}">根号</button>
+      <button type="button" data-tex="\sum_{i=1}^{n} ">∑</button>
+      <button type="button" data-tex="\int_{a}^{b} f(x)\,\mathrm{d}x">∫</button>
+      <button type="button" data-tex="\begin{cases} x, &amp; x&gt;0, \\ 0, &amp; \text{其他.} \end{cases}">分段</button>
+      <button type="button" data-tex="\begin{pmatrix} 1 &amp; 0 \\ 0 &amp; 1 \end{pmatrix}">矩阵</button>
+      <button type="button" data-tex="\begin{array}{cccc} \diagbox{X}{Y} &amp; 0 &amp; 1 &amp; 2 \\ 0 &amp; a &amp; b &amp; c \\ 1 &amp; d &amp; e &amp; f \end{array}">表格</button>
+    </div>
+    <textarea id="text" spellcheck="false" placeholder="把要抄的文字粘贴到这里…公式写在两个 $ 之间，如 $x^2$；两个 $$ 之间单独居中"></textarea>
     <p class="hint" id="count">0 字</p>
     <label class="slider" id="size-row">字大小 <input type="range" id="size-r" min="3" max="20" step="0.2"> <output id="size-o"></output> mm</label>
     <label class="slider" id="pitch-row">行距　 <input type="range" id="pitch-r" min="6" max="40" step="0.1"> <output id="pitch-o"></output> mm</label>
@@ -198,6 +234,6 @@
 <div class="foot trio"><span data-d="heart"></span><span data-d="sparkle"></span><span data-d="heart"></span></div>
 <div class="toast" id="toast" hidden></div>
 <script src="/static/shop.js?v=4"></script>
-<script src="/static/app.js?v=11"></script>
+<script src="/static/app.js?v=13"></script>
 </body>
 </html>
