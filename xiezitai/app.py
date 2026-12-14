@@ -17,6 +17,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
+from . import docx_import
 from .gcode import Machine, order_strokes, to_gcode
 from .fonts import FontSet, catalog
 from .layout import Hand, Page, lay_out
@@ -187,7 +188,8 @@ def svg_page(page: Page, chars) -> str:
 
 @app.get("/")
 def index():
-    return FileResponse(ROOT / "web" / "index.html")
+    # always ask again, so an upgraded app is not shown through the previous version's cached page
+    return FileResponse(ROOT / "web" / "index.html", headers={"Cache-Control": "no-cache"})
 
 
 @app.get("/api/fonts")
@@ -200,6 +202,21 @@ def get_fonts():
 
 class CodeIn(BaseModel):
     code: str
+
+
+@app.post("/api/import-docx")
+async def import_docx(request: Request):
+    """Raw .docx bytes in; the text for the box out, with Word equations written as $LaTeX$."""
+    data = await request.body()
+    if len(data) > 20 * 1024 * 1024:
+        raise HTTPException(400, "文件超过 20 MB")
+    try:
+        text, notes = docx_import.read(data)
+    except docx_import.DocxError as e:
+        raise HTTPException(400, str(e)) from None
+    if not text:
+        raise HTTPException(400, "这个文档里没有读到文字")
+    return {"text": text, "notes": notes}
 
 
 @app.post("/api/import-code")

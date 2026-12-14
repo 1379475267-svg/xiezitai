@@ -55,17 +55,22 @@ MATH = re.compile(r"\$\$(.+?)\$\$|\$([^$]+?)\$")
 FORMULA = "∑"           # what a placed formula calls itself (preview click targets need a character)
 
 
-def _formula(latex: str, display: bool, glyphs, para: str, size: float, usable: float, pitch: float):
-    """Typeset one formula, shrunk if it is wider than the line. None if it cannot be parsed."""
-    base = getattr(glyphs, "fallback", None)     # 文楷 has every math symbol; handwriting fonts do not
+def _math_glyphs(glyphs, para: str):
+    """文楷 has every math symbol; handwriting fonts do not. Chinese stays in the customer's font."""
+    base = getattr(glyphs, "fallback", None)
 
     def get(ch):
         if base is None or "\u4e00" <= ch <= "\u9fff":
             return glyphs.get(ch, para, 0)
         return base.raw(ch)
 
+    return get
+
+
+def _formula(latex: str, display: bool, glyphs, para: str, size: float, usable: float, pitch: float):
+    """Typeset one formula, shrunk if it is wider than the line. None if it cannot be parsed."""
     try:
-        box = mathtex.layout(latex, size, get, display, pitch)
+        box = mathtex.layout(latex, size, _math_glyphs(glyphs, para), display, pitch)
     except mathtex.MathError:
         return None
     return box.scaled(usable / box.w) if box.w > usable else box
@@ -140,6 +145,7 @@ def lay_out(text: str, glyphs: GlyphCache, page: Page, hand: Hand, math_mode: bo
     bad: set[int] = set()                        # source positions of formulas that could not be typeset
     raws = text.replace("\r", "").split("\n")
     n = 0
+    eq_at: float | None = None                   # x (from the left margin) of the last line's first "="
     while n < len(raws):
         raw, start = raws[n], offset
         block = shorthand.block(raws, n) if math_mode else None
@@ -188,9 +194,14 @@ def lay_out(text: str, glyphs: GlyphCache, page: Page, hand: Hand, math_mode: bo
         width = sum(c[1] for c in cur)
         # start -> (end, latex, on its own line)
         formulas = {m.start(): (m.end(), m.group(1) or m.group(2), m.group(1) is not None) for m in MATH.finditer(para)}
+        cont = math_mode and para.startswith(("=", "⇒", "<=>"))      # "= …" lines up under the "=" above
         if math_mode:
             for a, z, latex in shorthand.spans(para):
                 formulas.setdefault(a, (z, latex, False))
+        if cont and eq_at:
+            cur.append(("", eq_at, None, -1))
+            width += eq_at
+        first_eq = None
         skip = 0
         for i, ch in enumerate(para):
             if i < skip:
@@ -203,16 +214,38 @@ def lay_out(text: str, glyphs: GlyphCache, page: Page, hand: Hand, math_mode: bo
                     bad.update(range(base + i, base + end))
                 if box is not None:
                     skip = end
+                    if not display and width + box.w > usable:      # too long for this line: cut at = and + −
+                        parts = mathtex.pieces(latex, page.size, _math_glyphs(glyphs, para), page.line_pitch)
+                        if len(parts) > 1:
+                            for part, relation in parts:
+                                if part.w > usable:
+                                    part = part.scaled(usable / part.w)
+                                if width + part.w > usable and any(c[0] for c in cur):
+                                    lines.append((cur, align, start))
+                                    indent_to = first_eq if first_eq and first_eq + part.w <= usable else 0.0
+                                    cur = [("", indent_to, None, -1)] if indent_to else []
+                                    width = indent_to
+                                if first_eq is None and part.eq is not None:
+                                    first_eq = width + part.eq
+                                adv = part.w + page.gap + page.size * 0.2
+                                cur.append((FORMULA, adv, part, base + i))
+                                width += adv
+                            continue
                     adv = box.w + page.gap + page.size * 0.15
                     if display:
                         if any(c[0] for c in cur):
                             lines.append((cur, align, start))
-                        lines.append(([(FORMULA, box.w, box, base + i)], "c", start))
+                        if math_mode and box.w + 2 * page.size <= usable:
+                            lines.append(([("", 2 * page.size, None, -1), (FORMULA, box.w, box, base + i)], "", start))
+                        else:
+                            lines.append(([(FORMULA, box.w, box, base + i)], "c", start))
                         cur, width = [], 0.0
                         continue
                     if width + adv > usable and cur:
                         lines.append((cur, align, start))
                         cur, width = [], 0.0
+                    if first_eq is None and box.eq is not None:
+                        first_eq = width + box.eq
                     cur.append((FORMULA, adv, box, base + i))
                     width += adv
                     continue
@@ -225,21 +258,36 @@ def lay_out(text: str, glyphs: GlyphCache, page: Page, hand: Hand, math_mode: bo
             width += adv
         if cur:
             lines.append((cur, align, start))
+        if not cont:
+            eq_at = first_eq
 
     # 2. place each character with its own jitter
     pages: list[list[Placed]] = [[]]
     row = 0
     shear = math.tan(math.radians(hand.slant))
+    low, low_tall = -1e9, False      # how far down the previous line reaches, and whether that was a formula
     for line, align, par in lines:
         # A tall formula (fraction, limits, cases) takes extra ruled lines above and below its own.
         boxes = [c[2] for c in line if isinstance(c[2], mathtex.Box)]
         room = page.line_pitch * 0.66      # how far a formula may reach before it takes another line
-        above = max([math.ceil((-b.top - room) / page.line_pitch) for b in boxes] + [0])
+        top = min([b.top for b in boxes] + [-0.45 * page.size])
+        bot = max([b.bot for b in boxes] + [0.42 * page.size])
         below = max([math.ceil((b.bot - room) / page.line_pitch) for b in boxes] + [0])
-        if row and row + above + below >= lines_per_page:
+        if line:
+            # not above the page's writing area, and not into the line before (only formulas are ever tall)
+            while boxes and -top - row * page.line_pitch > room:
+                row += 1
+            while (boxes or low_tall) and page.top + row * page.line_pitch + top < low + 0.35:
+                row += 1
+            if row and row + below >= lines_per_page:
+                pages.append([])
+                row, low, low_tall = 0, -1e9, False
+                while boxes and -top - row * page.line_pitch > room:
+                    row += 1
+            low, low_tall = page.top + row * page.line_pitch + bot, bool(boxes)
+        elif row >= lines_per_page:
             pages.append([])
-            row = 0
-        row += above
+            row, low, low_tall = 0, -1e9, False
         base_y = page.top + row * page.line_pitch
         x = page.left + rnd.uniform(-hand.line_start, hand.line_start)
         if align:
@@ -276,5 +324,5 @@ def lay_out(text: str, glyphs: GlyphCache, page: Page, hand: Hand, math_mode: bo
                 placed.strokes.append(_tremor(pts, hand.wobble, rnd))
             pages[-1].append(placed)
             x += adv
-        row += 1 + below
+        row += 1
     return pages

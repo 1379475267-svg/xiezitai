@@ -211,3 +211,8 @@ summary { cursor: pointer; font-size: 14px; color: var(--brown); margin-bottom: 
 .modes button { border: 0; background: none; box-shadow: none; padding: 3px 16px; border-radius: 15px; font-size: 13px; color: var(--ink-2); }
 .modes button.on { background: #fde9b8; color: var(--ink); }
 [hidden].mathbar, #math-help[hidden] { display: none; }
+.docx { display: flex; align-items: center; gap: 8px; margin: 0 0 8px; }
+.docx button { white-space: nowrap; }
+.docx small { font-size: 12px; color: var(--ink-3); }
+#docx-note:empty { display: none; }
+#docx-note.bad { color: #a3243b; }

@@ -389,6 +389,29 @@ $("mathbar").addEventListener("click", (e) => {
 });
 
 // ---------------------------------------------------------------- order code import
+// Word import: the file goes to the server as raw bytes, text with $formulas$ comes back.
+$("docx-go").onclick = () => $("docx-file").click();
+$("docx-file").addEventListener("change", run(async () => {
+  const f = $("docx-file").files[0]; $("docx-file").value = "";
+  if (!f) return;
+  if (!/\.docx$/i.test(f.name)) throw new Error("请选 .docx 文件（旧的 .doc 先在 Word 里另存为 .docx）");
+  if ($("text").value.trim() && !confirm("用 Word 里的内容替换现在文字框里的内容？")) return;
+  const res = await fetch("/api/import-docx", { method: "POST", body: f });
+  const r = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(typeof r.detail === "string" ? r.detail : "导入失败");
+  const n = r.notes;
+  $("text").value = r.text;
+  if (n.formulas) setMode("math");
+  const warn = [];
+  if (n.failed) warn.push(`${n.failed} 个公式写不出来（预览里标红）`);
+  if (n.objects) warn.push(`${n.objects} 个旧式公式或嵌入对象没读到（MathType 等）`);
+  if (n.pictures) warn.push(`${n.pictures} 张图片没读到`);
+  if (n.symbols) warn.push(`${n.symbols} 个“插入符号”没读到`);
+  $("docx-note").textContent = `已导入 ${f.name}：${n.formulas || 0} 个公式。` + (warn.length ? "注意：" + warn.join("，") + "。请对照原稿核对。" : "请对照原稿核对一遍。");
+  $("docx-note").classList.toggle("bad", warn.length > 0);
+  page = 1; refresh();
+}));
+
 $("code-go").onclick = run(async () => {
   const r = await api("/api/import-code", { code: $("code-in").value });
   if (r.text) $("text").value = r.text;

@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>写字台 · 小抄铺</title>
-<link rel="stylesheet" href="/static/style.css?v=7">
+<link rel="stylesheet" href="/static/style.css?v=8">
 </head>
 <body>
 <header class="top">
@@ -25,6 +25,8 @@
       <button class="ghost small" id="code-go">导入</button>
     </details>
     <div class="ordercard" id="ordercard" hidden></div>
+    <div class="docx"><button type="button" class="ghost small" id="docx-go">导入 Word</button><small>.docx，公式编辑器里的公式会一起读进来</small><input type="file" id="docx-file" accept=".docx" hidden></div>
+    <p class="hint" id="docx-note"></p>
     <div class="modes" id="modes" role="tablist">
       <button type="button" data-mode="text" class="on">文字</button>
       <button type="button" data-mode="math">数学作业</button>
@@ -234,6 +236,6 @@
 <div class="foot trio"><span data-d="heart"></span><span data-d="sparkle"></span><span data-d="heart"></span></div>
 <div class="toast" id="toast" hidden></div>
 <script src="/static/shop.js?v=4"></script>
-<script src="/static/app.js?v=13"></script>
+<script src="/static/app.js?v=14"></script>
 </body>
 </html>

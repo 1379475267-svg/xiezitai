@@ -58,6 +58,7 @@ class Box:
     top: float = 0.0       # highest point (negative is above the centre line)
     bot: float = 0.0       # lowest point
     strokes: list = field(default_factory=list)
+    eq: float | None = None      # where the first "=" of a line starts, for lining up continuation lines
 
     def moved(self, dx: float, dy: float) -> "Box":
         return Box(self.w, self.top + dy, self.bot + dy, [[(x + dx, y + dy) for x, y in s] for s in self.strokes])
@@ -284,6 +285,8 @@ class Setter:
                 elif sym == "|":
                     pad_l = pad_r = 0.05
             box = self.node(node, size)
+            if sym in ("=", "⇒") and out.eq is None:
+                out.eq = out.w + pad_l * size
             if node[0] in ("func", "big") or (node[0] == "script" and node[1][0] in ("func", "big")):
                 pad_l = 0.12 if prev == "ord" else 0.0
                 pad_r = 0.14
@@ -385,7 +388,7 @@ class Setter:
         return out
 
     def frac(self, num_node, den_node, size: float) -> Box:
-        inner = size * 0.9 if self.display else max(MIN_SIZE, size * 0.72)
+        inner = size * 0.92 if self.display else max(MIN_SIZE, size * 0.8)
         was, self.display = self.display, False
         num, den = self.node(num_node, inner), self.node(den_node, inner)
         self.display = was
@@ -563,6 +566,28 @@ class Setter:
         gap_y = 0.34 * size
         body = Box()
         y = 0.0
+        # Piecewise functions of three rows or more are written one row to a ruled line, like a table.
+        if name == "cases" and self.pitch and len(cells) >= 3:
+            steps = [math.ceil((max([c.bot for c in r] + [0.34 * size]) - min([c.top for c in r] + [-0.36 * size])
+                                + 0.12 * size) / self.pitch) for r in cells]
+            at, ys = 0, []
+            for k in steps:
+                ys.append(at)
+                at += max(1, k)
+            middle = ys[(len(ys) - 1) // 2]
+            for r, row_at in zip(cells, ys):
+                x = 0.0
+                for i, cell in enumerate(r):
+                    body.add(cell, x, (row_at - middle) * self.pitch)
+                    x += widths[i] + gap_x
+            body.w = sum(widths) + gap_x * (ncol - 1)
+            b = self.bracket("{", -middle * self.pitch - 0.45 * size, (ys[-1] - middle) * self.pitch + 0.45 * size, size)
+            out = Box()
+            out.add(b)
+            out.w = b.w + 0.1 * size
+            out.add(body, out.w)
+            out.w += body.w
+            return out
         for r in cells:
             top = min([c.top for c in r] + [-0.36 * size])
             bot = max([c.bot for c in r] + [0.34 * size])
@@ -592,6 +617,22 @@ class Setter:
             out.add(b, out.w + 0.1 * size)
             out.w += b.w + 0.1 * size
         return out
+
+
+def pieces(latex: str, size: float, get_glyph, pitch: float | None = None) -> list:
+    """A long inline formula cut before its = / ⇒ signs (then + and −) so it can continue on the next line.
+    Returns a list of (box, starts_with_relation); one element when there is nowhere to cut."""
+    nodes = Parser(latex).seq()
+    setter = Setter(get_glyph, False, pitch)
+    cuts = [i for i, n in enumerate(nodes) if i and n[0] == "sym" and n[1] in "=⇒≈"]
+    chunks = [nodes[a:z] for a, z in zip([0, *cuts], [*cuts, len(nodes)])]
+    out = []
+    for chunk in chunks:
+        rel = chunk and chunk[0][0] == "sym" and chunk[0][1] in "=⇒≈"
+        inner = [i for i, n in enumerate(chunk) if i > 1 and n[0] == "sym" and n[1] in "+−"]
+        for k, (a, z) in enumerate(zip([0, *inner], [*inner, len(chunk)])):
+            out.append((setter.row(chunk[a:z], size), bool(rel) and k == 0))
+    return out
 
 
 def layout(latex: str, size: float, get_glyph, display: bool = False, pitch: float | None = None) -> Box:
