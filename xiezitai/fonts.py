@@ -65,6 +65,10 @@ def script_of(ch: str) -> str:
 
 # ---------------------------------------------------------------- outline fonts
 
+# Number-set letters that most Chinese fonts do not carry.
+DOUBLE_STRUCK = {"ℤ": "Z", "ℕ": "N", "ℝ": "R", "ℚ": "Q", "ℂ": "C", "ℙ": "P", "𝔼": "E", "𝔽": "F"}
+
+
 class TTF:
     def __init__(self, path: Path):
         self.font = S.load_font(str(path))
@@ -90,12 +94,32 @@ class TTF:
         if ch.isspace():
             return True
         try:
-            return self._sig(ch) != self._notdef
+            if self._sig(ch) != self._notdef:
+                return True
         except Exception:  # noqa: BLE001
             return False
+        return ch in DOUBLE_STRUCK and self.has(DOUBLE_STRUCK[ch])
+
+    def _double_struck(self, ch: str) -> S.Glyph:
+        """ℤ ℕ ℝ …: the plain letter with a second stroke, the way it is written by hand."""
+        base = self.raw(DOUBLE_STRUCK[ch])
+        xs = [x for st in base.strokes for x, _ in st]
+        ys = [y for st in base.strokes for _, y in st]
+        if not xs:
+            return base
+        x0, x1, y0, y1 = min(xs), max(xs), min(ys), max(ys)
+        w, h = x1 - x0, y1 - y0
+        if ch == "ℤ":                        # two bars and two diagonals, drawn outright
+            strokes = [[(x0, y0), (x1, y0)], [(x0 + 0.72 * w, y0), (x0, y1)], [(x1, y0), (x0 + 0.28 * w, y1)], [(x0, y1), (x1, y1)]]
+        else:
+            inset, trim = (0.24, 0.1) if ch in "ℂℚ" else (0.22, 0.0)
+            strokes = list(base.strokes) + [[(x0 + inset * w, y0 + trim * h), (x0 + inset * w, y1 - trim * h)]]
+        return S.Glyph(ch, strokes, base.advance)
 
     def raw(self, ch: str) -> S.Glyph:
         """Thinning a glyph takes tens of milliseconds, so every result is kept on disk for next time."""
+        if ch in DOUBLE_STRUCK and self._sig(ch) == self._notdef:
+            return self._double_struck(ch)   # before the disk cache, which may hold the "missing" box
         hit = self._disk.get(ch)
         if hit is not None:
             return S.Glyph(ch, [[tuple(p) for p in st] for st in hit[1]], hit[0])

@@ -12,6 +12,7 @@ Only numpy and Pillow are needed.
 """
 from __future__ import annotations
 
+import io
 import math
 from dataclasses import dataclass
 
@@ -387,4 +388,19 @@ def _lost_dots(bm: np.ndarray, paths, w: float):
 
 
 def load_font(path: str) -> ImageFont.FreeTypeFont:
-    return ImageFont.truetype(path, int(GRID * 0.82))
+    size = int(GRID * 0.82)
+    font = ImageFont.truetype(path, size)
+    try:
+        font.getmask("一A")
+        return font
+    except OSError:
+        # Some fonts (辰宇落雁) declare fewer hinting functions than they define, and FreeType refuses to
+        # draw them. Raise the declared limit in the copy held in memory; the file itself is left as shipped.
+        with open(path, "rb") as f:
+            data = bytearray(f.read())
+        for i in range(int.from_bytes(data[4:6], "big")):
+            record = 12 + 16 * i
+            if data[record:record + 4] == b"maxp":
+                maxp = int.from_bytes(data[record + 8:record + 12], "big")
+                data[maxp + 20:maxp + 22] = (0xFFFF).to_bytes(2, "big")
+        return ImageFont.truetype(io.BytesIO(bytes(data)), size)

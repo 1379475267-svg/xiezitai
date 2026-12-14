@@ -294,7 +294,8 @@ function buildPicker(box, fonts) {
   // customers see the shop's own picks; "显示全部字体" opens the whole library. A font that is already selected always stays listed.
   const render = (keep) => {
     const cur = keep ?? sel.value;
-    shown = fonts.filter((e) => showAll() || e.shop === true || e.shop === kind || e.id === cur);
+    // Homework is not a shop order, so math mode lists every Chinese font.
+    shown = fonts.filter((e) => showAll() || (MODE === "math" && kind === "zh") || e.shop === true || e.shop === kind || e.id === cur);
     sel.innerHTML = shown.map((e) => `<option value="${e.id}">${e.name}</option>`).join("");
     list.innerHTML = shown.map((e) => `<div class="fp-item" data-id="${e.id}"><span class="fp-name">${e.name}</span>${img(e.id)}</div>`).join("");
     if (shown.some((e) => e.id === cur)) sel.value = cur;
@@ -356,6 +357,7 @@ function setMode(mode) {
   const math = MODE === "math";
   document.querySelectorAll("#modes [data-mode]").forEach((b) => b.classList.toggle("on", b.dataset.mode === MODE));
   $("shortbar").hidden = !math; $("math-help").hidden = !math; $("mathbar").hidden = math;
+  pickers.forEach((p) => { p.render(); p.sync(); });     // homework offers every Chinese font, not just the shop's
 }
 $("modes").addEventListener("click", (e) => {
   const b = e.target.closest("[data-mode]"); if (!b || b.dataset.mode === MODE) return;

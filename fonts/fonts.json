@@ -69,6 +69,16 @@
       "id": "jason8",
       "name": "清松手写体 8 随性",
       "file": "jasonhandwriting/JasonHandwriting8.ttf"
+    },
+    {
+      "id": "yozai",
+      "name": "悠哉字体（圆润日常手写）",
+      "file": "yozai/Yozai-Regular.ttf"
+    },
+    {
+      "id": "chenyu",
+      "name": "辰宇落雁体（细笔，偏繁体）",
+      "file": "chenyuluoyan/ChenYuluoyan-2.0-Thin.ttf"
     }
   ],
   "latin": [
