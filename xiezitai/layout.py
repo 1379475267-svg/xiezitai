@@ -222,7 +222,8 @@ def lay_out(text: str, glyphs: GlyphCache, page: Page, hand: Hand, math_mode: bo
                                     part = part.scaled(usable / part.w)
                                 if width + part.w > usable and any(c[0] for c in cur):
                                     lines.append((cur, align, start))
-                                    indent_to = first_eq if first_eq and first_eq + part.w <= usable else 0.0
+                                    near = first_eq is not None and first_eq <= usable * 0.3 and first_eq + part.w <= usable
+                                    indent_to = first_eq if near else min(2 * page.size, max(0.0, usable - part.w))
                                     cur = [("", indent_to, None, -1)] if indent_to else []
                                     width = indent_to
                                 if first_eq is None and part.eq is not None:

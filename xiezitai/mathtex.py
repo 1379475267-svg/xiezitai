@@ -456,12 +456,15 @@ class Setter:
             e = min(0.3 * size, h * 0.12)
             pts = [(w, top), (w * 0.55, top + e * 0.4), (w * 0.5, top + e * 1.4), (w * 0.5, mid - e), (w * 0.4, mid - e * 0.35),
                    (0, mid), (w * 0.4, mid + e * 0.35), (w * 0.5, mid + e), (w * 0.5, bot - e * 1.4), (w * 0.55, bot - e * 0.4), (w, bot)]
+        elif ch in ("⌊", "⌋", "⌈", "⌉"):            # floor and ceiling: a square bracket missing one foot
+            w = 0.24 * size
+            pts = [(0, top), (0, bot), (w, bot)] if ch in "⌊⌋" else [(w, top), (0, top), (0, bot)]
         elif ch in ("⟨", "⟩", "<", ">"):
             w = 0.3 * size
             pts = [(w, top), (0, mid), (w, bot)]
         else:
             raise MathError(f"不支持的括号 {ch}")
-        if ch in (")", "]", "}", "⟩", ">"):
+        if ch in (")", "]", "}", "⟩", ">", "⌋", "⌉"):
             pts = [(w - x, y) for x, y in pts]
         out = Box()
         out.line(*[(x + 0.04 * size, y) for x, y in pts])

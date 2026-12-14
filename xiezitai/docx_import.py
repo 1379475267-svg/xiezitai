@@ -23,6 +23,7 @@ INVISIBLE = {"⁡", "⁢", "⁣", "⁤", "​", "﻿"}   # "function application
 ACCENTS = {"̂": "hat", "̃": "tilde", "̄": "bar", "̅": "bar", "⃗": "vec", "̇": "dot", "¯": "bar", "→": "vec"}
 BIG = {v: k for k, v in mathtex.BIG.items()}
 BRACKETS = {"{": "\\{", "}": "\\}", "|": "|", "∣": "|", "❘": "|", "∥": "\\|", "‖": "\\|", "⟨": "⟨", "⟩": "⟩", "": "."}
+TALL = re.compile(r"\\(frac|sum|prod|int|iint|sqrt|begin|left|overline|bigcup|bigcap|lim)\b")
 HAN = re.compile(r"([一-鿿　-〿＀-￯]+)")
 
 
@@ -67,6 +68,11 @@ class _Math:
         if tag == "r":
             text = "".join(t.text or "" for t in n.findall(M + "t"))
             bare = text.strip()
+            if n.find(f"{M}rPr/{M}nor") is not None:        # ordinary text inside an equation: keep its spaces
+                if not bare:
+                    return "\\ " if text else ""
+                lead = "\\ " if text[0].isspace() else ""
+                return lead + _literal(bare) + ("\\ " if text[-1].isspace() else "")
             if bare in mathtex.FUNCTIONS:
                 return "\\" + bare + " "
             return _literal(text)
@@ -132,7 +138,10 @@ class _Math:
         return self.children(n)
 
     def matrix_rows(self, n) -> str:
-        return " \\\\ ".join(" & ".join(self.children(e) for e in row.findall(M + "e")) for row in n.findall(M + "mr"))
+        def cell(e) -> str:                                 # spaces typed at the edge of a cell are not a gap
+            return re.sub(r"^(?:\\quad |\\ )+|(?:\\quad |\\ )+$", "", self.children(e))
+
+        return " \\\\ ".join(" & ".join(cell(e) for e in row.findall(M + "e")) for row in n.findall(M + "mr"))
 
     def delimited(self, n) -> str:
         opening = _val(n, f"{M}dPr/{M}begChr", "(")
@@ -144,13 +153,20 @@ class _Math:
             inside = [c for c in parts[0] if not c.tag.endswith("Pr")]
             if len(inside) == 1 and inside[0].tag == M + "eqArr":
                 rows = [self.case_row(self.children(e)) for e in inside[0].findall(M + "e")]
-                return "\\begin{cases} " + " \\\\ ".join(rows) + " \\end{cases}"
+                return "\\begin{cases} " + " \\\\ ".join(rows).replace("\\ ", "\\quad ") + " \\end{cases}"
             if len(inside) == 1 and inside[0].tag == M + "m":
-                return "\\begin{cases} " + self.matrix_rows(inside[0]) + " \\end{cases}"
+                return "\\begin{cases} " + re.sub(r"(?<=[0-9a-z])\\ (?=[0-9a-z])", r"\\quad ", self.matrix_rows(inside[0])) + " \\end{cases}"
         if len(parts) == 1 and len(parts[0]) == 1 and parts[0][0].tag == M + "m" and opening in ("(", "[", "|"):
             env = {"(": "pmatrix", "[": "bmatrix", "|": "vmatrix"}[opening]
             return f"\\begin{{{env}}} {self.matrix_rows(parts[0][0])} \\end{{{env}}}"
-        body = f" \\middle{BRACKETS.get(separator, separator)} ".join(self.children(e) for e in parts)
+        inside = [self.children(e) for e in parts]
+        # Nothing tall inside: ordinary bracket characters do, and the text stays short enough to read.
+        if len(inside) == 1 and opening and closing and opening in "([{" and closing in ")]}" and not TALL.search(inside[0]):
+            return f"{BRACKETS.get(opening, opening)}{inside[0].strip()}{BRACKETS.get(closing, closing)}"
+        if separator in ("|", "∣", "❘", "∥", "‖"):
+            body = f" \\middle{BRACKETS.get(separator, separator)} ".join(inside)
+        else:
+            body = f" {_literal(separator)} ".join(inside)
         return f"\\left{BRACKETS.get(opening, opening)} {body} \\right{BRACKETS.get(closing, closing)}"
 
     @staticmethod

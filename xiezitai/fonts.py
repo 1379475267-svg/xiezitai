@@ -343,6 +343,9 @@ class FontSet:
         return (self.zh, False) if self.zh.has(ch) else None
 
     def get(self, ch: str, para: str = "", i: int | None = None) -> S.Glyph:
+        # Full-width, non-breaking and other odd spaces are just gaps; some fonts would draw a "missing" box.
+        if ch != " " and ch.isspace():
+            return S.Glyph(ch, [], 1000 if ch == "　" else 500)
         jp, de, cjk = self._flags_of(para) if para else (False, False, False)
         sc = script_of(ch)
         if ch in NEUTRAL and sc == "latin":

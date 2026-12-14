@@ -71,7 +71,7 @@ def presets() -> list[dict]:
 # ---------------------------------------------------------------- models
 
 class Job(BaseModel):
-    text: str = Field(max_length=20000)
+    text: str = Field(max_length=200000)     # a whole term's homework imported from Word runs past 20k
     width: float = Field(gt=20)
     height: float = Field(gt=20)
     left: float = Field(ge=0)
