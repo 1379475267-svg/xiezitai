@@ -198,10 +198,12 @@ $("speed").addEventListener("change", run(async () => {
   draw();
 }));
 
+let MACH = null;
 async function loadMachine() {
   const m = await api("/api/machine");
+  MACH = m;
   document.querySelectorAll("[data-m]").forEach((i) => (i.value = m[i.dataset.m]));
-  speedLabel();
+  speedLabel(); renderForce();
 }
 $("save-machine").onclick = run(async () => {
   const v = {}; document.querySelectorAll("[data-m]").forEach((i) => (v[i.dataset.m] = Number(i.value)));
@@ -271,6 +273,7 @@ async function poll() {
   $("pen-down").disabled = !on || busyJob || st.status.state !== "Idle";
   $("write").disabled = !on || busyJob || st.status.state !== "Idle";
   $("apply-profile").disabled = !on || busyJob;
+  $("ftest-write").disabled = !on || busyJob || st.status.state !== "Idle";
   $("save-profile").disabled = !on || busyJob;
   $("pause").disabled = j.state !== "running";
   $("resume").disabled = j.state !== "paused";
@@ -554,4 +557,131 @@ $("remove-rig").onclick = run(async () => {
   if (!confirm(`确定把「${cur ? cur.name : MID}」从写字台里移除吗？机器本身不受影响，它的参数会被删除。`)) return;
   fleetList = await api("/api/fleet/remove", { id: MID });
   await switchMachine(fleetList[0].id);
+});
+
+
+// ---------------------------------------------------------------- 笔的力度
+// Same pressure curve as gcode.nib_profile (without the per-stroke variation), for the drawing only.
+function nibDepth(s, L, press, nib) {
+  if (nib <= 0) return press;
+  const ease = (t) => t * t * (3 - 2 * t);
+  const top = press * (1 + 0.22 * nib), low = Math.max(0.15, press * (1 - 0.5 * Math.min(nib, 1.4)));
+  const e = Math.min(1, 0.25 * L), x = Math.min(2.2, 0.4 * L);
+  if (s < e) return top + (press - top) * ease(s / e);
+  if (s > L - x) return press + (low - press) * ease((s - (L - x)) / x);
+  return press;
+}
+function forceValues() {
+  const v = (id) => Number($(id).value);
+  const touch = MACH ? MACH.touch : 1.8;
+  const press = v("f-press"), lift = v("f-lift"), follow = v("f-follow"), nib = v("f-nib");
+  const want = touch - lift - follow * press;
+  return { touch, press, lift, follow, nib, zDown: touch + press, zUp: Math.max(0, want), capped: want < -0.005 };
+}
+const f2 = (x) => (Math.round(x * 100) / 100).toString();
+function renderForce() {
+  if (!$("force-fig")) return;
+  const F = forceValues();
+  $("f-press-o").textContent = F.press.toFixed(1);
+  $("f-lift-o").textContent = F.lift.toFixed(1);
+  $("f-follow-o").textContent = F.follow.toFixed(1);
+  $("f-nib-o").textContent = F.nib.toFixed(1);
+  // side view: x = along one stroke, y = pen height (Z grows downwards, like the machine)
+  const W = 300, top = 18, deep = F.touch + F.press * (1 + 0.22 * F.nib) + 0.25;
+  const k = 74 / Math.max(deep, 2.2), Y = (z) => top + z * k;
+  const L = 10, x0 = 78, x1 = 238, X = (s) => x0 + (s / L) * (x1 - x0);
+  const pts = [[14, Y(F.zUp)], [56, Y(F.zUp)]];
+  for (let i = 0; i <= 60; i++) { const s = (i / 60) * L; pts.push([X(s), Y(F.touch + nibDepth(s, L, F.press, F.nib))]); }
+  pts.push([260, Y(F.zUp)], [W - 14, Y(F.zUp)]);
+  // the ink this leaves: width follows the depth
+  const up = [], dn = [], cy = 132;
+  for (let i = 0; i <= 60; i++) {
+    const s = (i / 60) * L, w = (1.2 + 4.6 * Math.min(1.6, nibDepth(s, L, F.press, F.nib) / Math.max(F.press, 0.1))) * Math.min(1.5, 0.55 + F.press / 3);
+    const x = X(s), y = cy + Math.sin(s / 2.2) * 2.5;
+    up.push(`${x.toFixed(1)},${(y - w / 2).toFixed(1)}`); dn.unshift(`${x.toFixed(1)},${(y + w / 2).toFixed(1)}`);
+  }
+  const yp = Y(F.touch), yu = Y(F.zUp), yd = Y(F.zDown);
+  $("force-fig").innerHTML = `<svg viewBox="0 0 ${W} 150" role="img">
+    <line class="ff-z0" x1="10" x2="${W - 10}" y1="${top}" y2="${top}"/><text class="ff-t" x="${W - 12}" y="${top - 5}" text-anchor="end">Z0 · 最高处</text>
+    <rect class="ff-paper" x="10" y="${yp}" width="${W - 20}" height="${Math.max(4, 98 - yp)}"/>
+    <line class="ff-surface" x1="10" x2="${W - 10}" y1="${yp}" y2="${yp}"/><text class="ff-t" x="12" y="${yp + 13}">纸面</text>
+    <path class="ff-bracket" d="M44 ${yu} V${yp}"/><text class="ff-t ff-b" x="40" y="${(yu + yp) / 2 + 4}" text-anchor="end">${f2(F.touch - F.zUp)}</text>
+    <path class="ff-bracket dn" d="M${x0 + 80} ${yp} V${yd}"/><text class="ff-t ff-b" x="${x0 + 86}" y="${(yp + yd) / 2 + 8}">${F.press.toFixed(1)}</text>
+    <polyline class="ff-pen" points="${pts.map((p) => p.map((v) => v.toFixed(1)).join(",")).join(" ")}"/>
+    ${F.nib > 0 ? `<text class="ff-t ff-s" x="${X(0.3)}" y="${yd + 24}" text-anchor="middle">顿笔</text><text class="ff-t ff-s" x="${X(L - 0.9)}" y="${yd + 24}" text-anchor="middle">收笔</text>` : ""}
+    <polygon class="ff-ink" points="${up.concat(dn).join(" ")}"/>
+  </svg>`;
+  $("force-info").className = "hint" + (F.capped ? " warn" : "");
+  $("force-info").textContent = `纸面 Z${f2(F.touch)} · 落笔 Z${f2(F.zDown)} · 抬笔 Z${f2(F.zUp)}，笔尖离纸 ${f2(F.touch - F.zUp)} mm。` +
+    (F.capped ? ` 抬笔已经顶到 Z0（Z 轴最高处），再加也抬不上去。想抬得更高：把笔在笔夹里往上装一点，再重新做“笔高定位”。` : "") +
+    (F.nib > 0 ? ` 笔锋 ${F.nib.toFixed(1)}：起笔压深 ${f2(F.press * 0.22 * F.nib)} mm、稍慢，收笔逐渐提到只压 ${f2(Math.max(0.15, F.press * (1 - 0.5 * Math.min(F.nib, 1.4))))} mm。` : " 笔锋 0：整笔同样的力度。");
+}
+for (const id of ["f-press", "f-lift", "f-follow", "f-nib"]) {
+  $(id).addEventListener("input", renderForce);
+  $(id).addEventListener("change", run(async () => {
+    const F = forceValues();
+    await api("/api/machine", { press: F.press, lift: F.lift, lift_follow: F.follow, nib: F.nib });
+    await loadMachine();
+    toast(st.job && ["running", "paused"].includes(st.job.state) ? "已保存，下一页开始生效" : "力度已保存");
+    draw(); if (VIEW === "ftest") loadTest();
+  }));
+}
+
+// ---------------------------------------------------------------- 力度试写页
+let VIEW = "page", TEST = null;
+function setView(v) {
+  VIEW = v;
+  document.querySelectorAll("[data-view]").forEach((b) => b.classList.toggle("on", b.dataset.view === v));
+  for (const id of ["page-view", "pager", "page-hint"]) $(id).hidden = v !== "page";
+  $("pv-progress").hidden = true;
+  $("ftest-view").hidden = v !== "ftest";
+  if (v === "ftest") {
+    if (!$("ft-p0").value && MACH) {
+      $("ft-p0").value = Math.max(0.2, Math.round((MACH.press - 0.6) * 10) / 10);
+      $("ft-p1").value = Math.min(3, Math.round((MACH.press + 0.6) * 10) / 10);
+      $("ft-lifts").value = [MACH.lift, MACH.lift + 0.5, MACH.lift + 1].map((x) => Math.round(x * 10) / 10).join(", ");
+    }
+    loadTest();
+  }
+}
+document.querySelectorAll("[data-view]").forEach((b) => (b.onclick = () => setView(b.dataset.view)));
+$("open-ftest").onclick = () => { setView("ftest"); $("ftest-view").scrollIntoView({ behavior: "smooth", block: "start" }); };
+function testJob() {
+  const a = Number($("ft-p0").value), b = Number($("ft-p1").value);
+  const presses = [...new Set([0, 1, 2, 3, 4].map((i) => Math.round((a + ((b - a) * i) / 4) * 10) / 10))];
+  const lifts = $("ft-lifts").value.split(/[,，\s]+/).map(Number).filter((x) => x > 0).slice(0, 4);
+  return { presses, lifts, text: $("ft-text").value.trim() || "永和九年", font_zh: $("font_zh").value || "wenkai" };
+}
+let testTimer = 0;
+for (const id of ["ft-p0", "ft-p1", "ft-lifts", "ft-text"]) $(id).addEventListener("input", () => { clearTimeout(testTimer); testTimer = setTimeout(loadTest, 400); });
+const loadTest = run(async () => {
+  const t = testJob();
+  TEST = await api("/api/force-test", t);
+  $("ftest-paper").innerHTML = TEST.svg;
+  const cur = MACH ? [MACH.press, MACH.lift].map((x) => Math.round(x * 10) / 10) : [];
+  $("ftest-paper").querySelectorAll("rect.cell").forEach((r) => {
+    if (Number(r.dataset.press) === cur[0] && Number(r.dataset.lift) === cur[1]) r.classList.add("cur");
+    r.addEventListener("click", run(async () => {
+      const press = Number(r.dataset.press), lift = Number(r.dataset.lift);
+      if (!confirm(`以后都用这一格的设置？\n力度 ${press} mm · 抬笔 ${lift} mm`)) return;
+      await api("/api/machine", { press, lift });
+      await loadMachine(); loadTest(); draw(); toast(`已改成力度 ${press}、抬笔 ${lift}`);
+    }));
+    r.innerHTML = `<title>力度 ${r.dataset.press} mm · 抬笔 ${r.dataset.lift} mm（点一下就用这一格）</title>`;
+  });
+  const capped = TEST.cells.filter((c) => c.capped).length;
+  $("ftest-info").textContent = `试写块 ${Math.round(TEST.width)} × ${Math.round(TEST.height)} mm · ${TEST.stats}` +
+    (capped ? ` · 淡红色的 ${capped} 格抬笔被 Z0 顶住，实际抬不到那么高` : "");
+});
+$("ftest-write").onclick = run(async () => {
+  if (!TEST) await loadTest();
+  const t = testJob(), deep = Math.max(...TEST.cells.map((c) => c.z_down)), high = Math.min(...TEST.cells.map((c) => c.z_up));
+  if (!confirm(`在写字机上试写力度页？写字机会这样动：
+
+1. 先抬笔到 Z${MACH.z_up}，把笔尖现在的位置当作试写块的左上角；
+2. 向右、向下在 ${Math.round(TEST.width)} × ${Math.round(TEST.height)} mm 的范围里写 ${TEST.cells.length} 格（${t.presses.length} 种力度 × ${t.lifts.length} 种抬笔），落笔最深到 Z${deep}，抬笔最高到 Z${high}；
+3. 写完抬笔，回到起点。预计 ${TEST.stats.split("预计 ")[1] || "两三分钟"}。
+
+请确认：开机后做过笔高定位，笔尖下面留够这么大的空白纸，笔是抬起的。`)) return;
+  await api("/api/force-test/write", t); toast("开始试写"); poll();
 });

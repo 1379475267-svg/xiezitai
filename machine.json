@@ -11,6 +11,8 @@
   "accel_xy": 3000.0,
   "accel_z": 5000.0,
   "lift": 1.0,
+  "lift_follow": 0.0,
+  "nib": 0.0,
   "pen_down_delay": 0.03,
   "pen_up_delay": 0.0,
   "join_gap": 0.3,

@@ -1,20 +1,21 @@
 /* 写字台 — dressed to match 小抄铺: cream paper, brown ink, caramel accents, washi tape, hand-drawn doodles. */
-@font-face { font-family: "XCP Kai"; src: url("/static/fonts/kai.woff2?v=2") format("woff2"); font-display: swap; }
+@font-face { font-family: "XCP Kai"; src: url("/static/fonts/kai.woff2?v=3") format("woff2"); font-display: swap; }
 :root {
   --paper: #fbf6ee; --card: #ffffff; --line: #eadfcd; --rule: #f0e6d6;
   --ink: #5a4632; --ink-2: #7a6550; --ink-3: #a8917a;
   --brown: #8b5e3c; --caramel: #c08a5b; --pink: #f6a8a0; --tape: #f6cfc4; --mint: #cfe3d4; --butter: #f2c46b;
   --danger: #b5483a; --ok: #5f9a73; --accent: var(--caramel); --bad: var(--danger);
   --pen: #2b3a67;                       /* the ink drawn on the preview sheet */
+  --mat: #dde6d8; --mat-line: #c7d5c1; --mat-edge: #b9cab3;   /* the green cutting mat the paper lies on */
   --serif: "XCP Kai", "KaiTi", "STKaiti", "Noto Serif SC", serif;
   --sans: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
   color-scheme: light;
 }
 * { box-sizing: border-box; }
-html { background: var(--paper); }
-body { margin: 0; min-height: 100vh; font: 15px/1.6 var(--serif); color: var(--ink); background-color: var(--paper);
-  background-image: url('data:image/svg+xml,%3Csvg xmlns="http://www.w3.org/2000/svg" width="180" height="180" viewBox="0 0 180 180"%3E%3Cg opacity=".55"%3E%3Cpath d="M30 40c-2.6-2.2-6-4.6-6-7.4 0-1.8 1.3-3.1 3-3.1 1.3 0 2.3.8 3 1.8.7-1 1.7-1.8 3-1.8 1.7 0 3 1.3 3 3.1 0 2.8-3.4 5.2-6 7.4z" fill="%23F6CFC4"/%3E%3Cpath d="M135 28c.5 3.6 1.5 4.8 5.5 5.5-4 .7-5 1.9-5.5 5.5-.5-3.6-1.5-4.8-5.5-5.5 4-.7 5-1.9 5.5-5.5z" fill="%23F2DDA0"/%3E%3Ccircle cx="95" cy="80" r="2.4" fill="%23E9D7BC"/%3E%3Ccircle cx="160" cy="110" r="3" fill="none" stroke="%23E9D7BC" stroke-width="1.5"/%3E%3Cpath d="M50 135c-2-2-4.6-3.6-4.6-5.7 0-1.4 1-2.4 2.3-2.4 1 0 1.8.6 2.3 1.4.5-.8 1.3-1.4 2.3-1.4 1.3 0 2.3 1 2.3 2.4 0 2.1-2.6 3.7-4.6 5.7z" fill="%23CFE3D4"/%3E%3Cpath d="M115 150c.4 2.8 1.2 3.7 4.2 4.2-3 .5-3.8 1.4-4.2 4.2-.4-2.8-1.2-3.7-4.2-4.2 3-.5 3.8-1.4 4.2-4.2z" fill="%23F6CFC4"/%3E%3Ccircle cx="12" cy="95" r="2" fill="%23F2DDA0"/%3E%3C/g%3E%3C/svg%3E');
-  background-size: 180px 180px; background-attachment: fixed; }
+html { background: #f7f0e3; }
+body { margin: 0; min-height: 100vh; font: 15px/1.6 var(--serif); color: var(--ink); background-color: #f7f0e3;
+  background-image: radial-gradient(#e4d4ba 0.9px, transparent 1.2px), radial-gradient(ellipse at 20% 0%, #fffaf2 0%, transparent 60%), radial-gradient(ellipse at 100% 100%, #f3e6d1 0%, transparent 55%);
+  background-size: 18px 18px, 100% 100%, 100% 100%; background-attachment: fixed; }
 button, input, textarea, select { font: inherit; color: inherit; }
 /* what people type and numbers stay in the system font; the shop font carries only the page's own words */
 input, textarea, select, .fp-name { font-family: var(--sans); }
@@ -216,3 +217,81 @@ summary { cursor: pointer; font-size: 14px; color: var(--brown); margin-bottom: 
 .docx small { font-size: 12px; color: var(--ink-3); }
 #docx-note:empty { display: none; }
 #docx-note.bad { color: #a3243b; }
+
+
+/* ================================================================ 2026-12 look: stationery desk
+   numbered steps, a ruler under the header, the page lying on a cutting mat, quieter hints. */
+.top { padding: 16px 28px 18px; }
+.top::after { content: ""; position: absolute; left: 28px; right: 28px; bottom: 2px; height: 9px; opacity: .55; pointer-events: none;
+  background: repeating-linear-gradient(90deg, var(--caramel) 0 1px, transparent 1px 30px) left bottom / 100% 9px no-repeat,
+              repeating-linear-gradient(90deg, var(--caramel) 0 1px, transparent 1px 15px) left bottom / 100% 6px no-repeat,
+              repeating-linear-gradient(90deg, #c08a5b88 0 1px, transparent 1px 3px) left bottom / 100% 3px no-repeat;
+  border-bottom: 1.5px solid #c08a5b99; }
+.brand h1 { display: inline-block; padding: 0 4px; background: linear-gradient(transparent 60%, #f6cfc4aa 60% 88%, transparent 88%); }
+.conn { border-style: solid; font-family: var(--sans); font-size: 12px; }
+.conn::before { content: ""; display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: #cbb99d; margin-right: 6px; vertical-align: 1px; }
+.conn.on::before { background: var(--ok); box-shadow: 0 0 0 3px #5f9a7333; }
+
+.panel { border-radius: 18px; box-shadow: 0 1px 0 #fff inset, 0 10px 26px #8b5e3c12, 0 1px 3px #8b5e3c14; }
+.pin { counter-reset: step; }
+.pin > h2::before { counter-increment: step; content: counter(step); order: 0; flex: none; display: inline-grid; place-items: center; width: 22px; height: 22px;
+  border-radius: 7px; border: 1.5px solid var(--caramel); background: #fff7ec; color: var(--brown); font: 700 12px/1 var(--sans); transform: rotate(-5deg); margin-right: 2px; align-self: center; }
+.panel h2 { border-bottom: 0; padding-bottom: 0; margin: 24px 0 10px; }
+.panel h2 small { padding-left: 30px; }
+
+/* hints: a thin margin line instead of a filled box, so the panel reads calmer */
+.hint:not(.center):not(.allfonts):not(.speed-ok):not(.speed-warn):not(.speed-bad) { background: none; border-radius: 0; padding: 1px 0 1px 10px; border-left: 2px solid #ead9c0; }
+.hint.warn:not(.center) { color: var(--danger); border-left-color: #e6a095; }
+
+/* range sliders drawn to match */
+input[type=range] { -webkit-appearance: none; appearance: none; height: 18px; background: transparent; }
+input[type=range]::-webkit-slider-runnable-track { height: 4px; border-radius: 3px; background: linear-gradient(90deg, #e7d3b6, #d9b48d); }
+input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 16px; height: 16px; margin-top: -6px; border-radius: 50%; background: #fffaf2; border: 2px solid var(--brown); box-shadow: 0 1px 3px #5a463240; cursor: grab; }
+input[type=range]::-moz-range-track { height: 4px; border-radius: 3px; background: linear-gradient(90deg, #e7d3b6, #d9b48d); }
+input[type=range]::-moz-range-thumb { width: 12px; height: 12px; border-radius: 50%; background: #fffaf2; border: 2px solid var(--brown); }
+
+/* the page lies on a green cutting mat, like on the machine's bed */
+.sheetcard { background-color: var(--mat); border: 1px solid var(--mat-edge); padding: 22px 18px 18px; border-radius: 18px;
+  background-image: linear-gradient(var(--mat-line) 1px, transparent 1px), linear-gradient(90deg, var(--mat-line) 1px, transparent 1px),
+                    linear-gradient(#bccbb6 1px, transparent 1px), linear-gradient(90deg, #bccbb6 1px, transparent 1px);
+  background-size: 14px 14px, 14px 14px, 70px 70px, 70px 70px; background-position: -1px -1px; box-shadow: inset 0 0 0 4px #e6ede2, 0 10px 26px #4a5e4414; }
+.paper { filter: drop-shadow(0 6px 14px rgba(60, 70, 50, .22)) drop-shadow(0 1px 1px rgba(60, 70, 50, .2)); }
+.pager { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 6px 8px; }
+.pager #page-label { font-family: var(--serif); }
+
+.views { display: inline-flex; gap: 3px; padding: 3px; margin: 0 0 10px; border: 1px solid var(--line); border-radius: 18px; background: var(--card); }
+.views button { background: none; color: var(--ink-2); padding: 4px 16px; border-radius: 15px; font-size: 14px; }
+.views button.on { background: var(--brown); color: #fff8ee; }
+
+/* ---------- 笔的力度 ---------- */
+.force-fig { margin: 4px 0 8px; padding: 6px 4px 2px; border: 1px solid var(--line); border-radius: 14px; background: #fffdf8; }
+.force-fig svg { display: block; width: 100%; height: auto; }
+.ff-z0 { stroke: #d6c4a8; stroke-dasharray: 3 3; stroke-width: 1; }
+.ff-paper { fill: #f6ecdc; }
+.ff-surface { stroke: var(--caramel); stroke-width: 1.5; }
+.ff-pen { fill: none; stroke: var(--pen); stroke-width: 1.8; stroke-linejoin: round; stroke-linecap: round; }
+.ff-ink { fill: var(--pen); }
+.ff-bracket { fill: none; stroke: var(--danger); stroke-width: 1.2; stroke-dasharray: 2 2; }
+.ff-bracket.dn { stroke: var(--brown); }
+.ff-t { font: 10px var(--sans); fill: var(--ink-3); }
+.ff-b { font-weight: 700; fill: var(--ink-2); }
+.ff-s { fill: var(--brown); }
+.fslider { display: grid; grid-template-columns: 34px 30px 1fr 30px 28px; align-items: center; gap: 4px; font-size: 13px; color: var(--ink); margin: 2px 0; }
+.fslider em { font: normal 11px var(--sans); color: var(--ink-3); text-align: center; }
+.fslider input { width: 100%; }
+.fslider output { font: 600 12px var(--sans); color: var(--brown); text-align: right; }
+
+/* ---------- 力度试写页 ---------- */
+.ftest-bar { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; margin: 0 0 12px; padding: 8px 12px; background: var(--card); border: 1px solid var(--line); border-radius: 14px; font-size: 13px; color: var(--ink-2); }
+.ftest-bar input { width: 58px; padding: 4px 7px; }
+.ftest-bar #ft-lifts { width: 92px; } .ftest-bar #ft-text { width: 88px; }
+.ftest-bar i { font-style: normal; color: var(--ink-3); font-size: 12px; }
+.paper.ftest { max-height: 62vh; }
+.paper .cell { fill: transparent; stroke: #e5d6bf; stroke-width: .25; stroke-dasharray: 1 .8; cursor: pointer; }
+.paper .cell:hover { fill: rgba(192, 138, 91, .12); }
+.paper .cell.cur { fill: rgba(242, 196, 107, .22); stroke: var(--brown); stroke-width: .45; stroke-dasharray: none; }
+.paper .capped { fill: rgba(181, 72, 58, .07); stroke: none; pointer-events: none; }
+.paper .ink polyline.label { stroke: #8b8fa8; }
+.ftest-go { margin-top: 4px; } .ftest-go .primary { margin: 0; }
+.paper .axis { font: 2.4px var(--sans); fill: var(--ink-3); }
+#pager[hidden], #page-view[hidden], #page-hint[hidden], #ftest-view[hidden] { display: none !important; }

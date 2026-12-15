@@ -18,7 +18,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from . import docx_import
-from .gcode import Machine, order_strokes, to_gcode
+from .gcode import Machine, nib_profile, order_strokes, to_gcode
 from .fonts import FontSet, catalog
 from .layout import Hand, Page, lay_out
 from .fleet import WriterProxy, fleet
@@ -152,7 +152,28 @@ def from_origin(strokes, page: Page):
     return [[(x - ox, y - oy) for x, y in st] for st in strokes]
 
 
-def svg_page(page: Page, chars) -> str:
+def ink_lines(stroke, m: Machine | None, idx: int, mark: str = "", ref: float | None = None) -> list[str]:
+    """A stroke as SVG polylines. With 笔锋 on, the line gets thicker where the pen is pushed harder,
+    using the same pressure curve the G-code gets."""
+    pts = lambda seq: " ".join(f"{x:.2f},{y:.2f}" for x, y in seq)
+    if not m or (m.nib <= 0 and not ref) or m.pen != "z" or m.press <= 0:
+        return [f'<polyline{mark} points="{pts(stroke)}"/>']
+    prof = nib_profile(stroke, m.press, m.nib, idx)
+    out, run, cur = [], [], None
+    for x, y, dep, _ in prof:
+        w = round(0.42 * (0.55 + 0.45 * max(0.3, min(1.8, dep / (ref or m.press)))), 2)
+        w = round(w / 0.03) * 0.03
+        if cur is not None and abs(w - cur) > 1e-6 and len(run) > 1:
+            out.append(f'<polyline{mark} style="stroke-width:{cur:.2f}" points="{pts(run)}"/>')
+            run = [run[-1]]
+        cur = w
+        run.append((x, y))
+    if len(run) > 1:
+        out.append(f'<polyline{mark} style="stroke-width:{cur:.2f}" points="{pts(run)}"/>')
+    return out
+
+
+def svg_page(page: Page, chars, m: Machine | None = None) -> str:
     W, H = page.width, page.height
     out = [f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W:g} {H:g}" class="paper">',
            f'<rect width="{W:g}" height="{H:g}" class="sheet"/>']
@@ -163,11 +184,13 @@ def svg_page(page: Page, chars) -> str:
     out.append(f'<rect x="{page.left:g}" y="{page.top - page.size * 0.6:.2f}" width="{W - page.left - page.right:g}" '
                f'height="{H - page.top - page.bottom + page.size * 0.6:.2f}" class="margin"/>')
     out.append('<g class="ink">')
+    n = 0
     for ch in chars:
         mark = ' class="bad"' if ch.bad else ""
         for st in ch.strokes:
             if len(st) > 1:
-                out.append(f'<polyline{mark} points="' + " ".join(f"{x:.2f},{y:.2f}" for x, y in st) + '"/>')
+                out.extend(ink_lines(st, m, n, mark))
+                n += 1
     out.append("</g>")
     # Invisible click targets: one per row, then one per character on top, so the preview can be edited in place.
     out.append('<g class="hits">')
@@ -300,7 +323,7 @@ def preview(job: Job):
     chars = sum(1 for c in pages[i] if c.strokes)
     fs = fontset(*job_fonts(job))
     missing = "".join(sorted(c for c in fs.missing if c in job.text))
-    return {"svg": svg_page(page, pages[i]), "pages": len(pages), "page": i + 1, "missing": missing,
+    return {"svg": svg_page(page, pages[i], m), "pages": len(pages), "page": i + 1, "missing": missing,
             "chars": chars, "stats": st.text(), "seconds": st.seconds}
 
 
@@ -454,8 +477,7 @@ def touch():
     if z <= 0.05:
         raise HTTPException(400, f"现在的笔高是 {z:.2f}，比抬笔位置还高，先把笔往下降到碰到纸")
     m = machine()
-    m.z_down = round(z + m.press, 2)
-    m.z_up = round(max(0.0, z - m.lift), 2)   # small clearance: every stroke lifts, so this is most of the time
+    m.set_heights(z)          # 落笔 = here + 力度, 抬笔 = above by 抬笔高度 (+ 跟随力度)
     m.save(machine_file())
     return {"touch": round(z, 2), **get_machine()}
 
@@ -546,7 +568,7 @@ def set_grbl(values: dict):
 # ---------------------------------------------------------------- machine modes (saved speed / smoothness settings)
 
 PROFILES_FILE = DATA / "profiles.json"
-PROFILE_KEYS = ["draw_feed", "travel_feed", "z_feed", "press", "lift", "pen_down_delay", "pen_up_delay", "min_step", "tolerance"]
+PROFILE_KEYS = ["draw_feed", "travel_feed", "z_feed", "press", "lift", "lift_follow", "nib", "pen_down_delay", "pen_up_delay", "min_step", "tolerance"]
 PROFILE_GRBL = ["$11", "$120", "$121", "$122"]
 
 
@@ -596,12 +618,11 @@ def apply_profile(p: ProfileName):
             raise HTTPException(400, "先连接机器：这个模式要把加速度写进机器")
         set_grbl(dict(item["grbl"]))
     m = machine()
-    touch = m.z_down - m.press            # keep the pen-height calibration
+    touch = m.touch                       # keep the pen-height calibration
     for k in PROFILE_KEYS:
         if k in item:
             setattr(m, k, float(item[k]))
-    m.z_down = round(touch + m.press, 2)
-    m.z_up = round(max(0.0, touch - m.lift), 2)
+    m.set_heights(touch)
     m.save(machine_file())
     return {"applied": p.name, **get_machine()}
 
@@ -615,29 +636,128 @@ def delete_profile(p: ProfileName):
 
 # ---------------------------------------------------------------- settings
 
-EDITABLE = ["z_up", "z_down", "press", "lift", "z_feed", "min_step", "tolerance", "draw_feed", "travel_feed", "pen_down_delay", "pen_up_delay"]
+EDITABLE = ["z_up", "z_down", "press", "lift", "lift_follow", "nib", "z_feed", "min_step", "tolerance", "draw_feed", "travel_feed", "pen_down_delay", "pen_up_delay"]
 
 
 @app.get("/api/machine")
 def get_machine():
-    d = asdict(machine())
-    return {k: d[k] for k in EDITABLE}
+    m = machine()
+    d = asdict(m)
+    touch = m.touch
+    want = touch - m.lift - m.lift_follow * m.press      # where 抬笔 would go if Z0 were not the top
+    return {**{k: d[k] for k in EDITABLE}, "touch": round(touch, 2),
+            "clearance": round(touch - m.z_up, 2), "capped": want < -0.005}
 
 
 @app.post("/api/machine")
 def set_machine(values: dict):
     m = machine()
-    touch = m.z_down - m.press
-    old_press, old_lift = m.press, m.lift
+    touch = m.touch
+    old = (m.press, m.lift, m.lift_follow)
     for k in EDITABLE:
         if k in values:
             v = float(values[k])
             if not math.isfinite(v) or v < 0:
                 raise HTTPException(400, f"{k} 不合法")
             setattr(m, k, v)
-    if (m.press, m.lift) != (old_press, old_lift):
-        # 下压 / 抬笔离纸 are relative to the touch height: keep that and recompute the two Z values
-        m.z_down = round(touch + m.press, 2)
-        m.z_up = round(max(0.0, touch - m.lift), 2)
+    m.nib = min(m.nib, 1.5)
+    if (m.press, m.lift, m.lift_follow) != old:
+        # 力度 / 抬笔高度 are relative to the touch height: keep that and recompute the two Z values
+        m.set_heights(touch)
     m.save(machine_file())
     return get_machine()
+
+
+# ---------------------------------------------------------------- 力度试写页 (pressure test sheet)
+
+class ForceTest(BaseModel):
+    presses: list[float] = Field(min_length=1, max_length=7)
+    lifts: list[float] = Field(min_length=1, max_length=4)
+    font_zh: str = "wenkai"
+    text: str = Field(default="永和九年", max_length=6)
+
+
+CELL_W, CELL_H, LABEL_W, HEAD_H, TEST_SIZE = 38.0, 15.0, 13.0, 9.0, 6.0
+
+
+def force_test_sheet(t: ForceTest, m: Machine):
+    """A small grid: one row per 力度, one column per 抬笔高度. Every cell writes a few characters and a row of
+    short ticks 1.2 mm apart: if the pen does not clear the paper between ticks, they get joined by a line.
+    Labels are written with the machine's own settings so they are always readable."""
+    if not all(0.1 <= v <= 3.0 for v in t.presses) or not all(0.2 <= v <= 4.0 for v in t.lifts):
+        raise HTTPException(400, "力度要在 0.1–3 毫米之间，抬笔高度在 0.2–4 毫米之间")
+    fs = fontset(t.font_zh, "same", "same", "kleeone", "nanumpen", "same")
+
+    def text_at(s, x, y, size=TEST_SIZE):
+        u, out = size / 1000, []
+        for i, ch in enumerate(s):
+            if ch == " ":
+                x += size * 0.4; continue
+            g = fs.get(ch, s, i)
+            out += [[(x + px * u, y + py * u) for px, py in st] for st in g.strokes if len(st) > 1]
+            x += g.advance * u
+        return out
+
+    strokes, heights, cells = [], [], []
+    for j, lf in enumerate(t.lifts):                       # column heads: 抬笔高度
+        for st in text_at(f"{lf:g}", LABEL_W + j * CELL_W + 2, HEAD_H - 3, 4.0):
+            strokes.append(st); heights.append(None)
+    for i, pr in enumerate(t.presses):
+        y0 = HEAD_H + i * CELL_H
+        for st in text_at(f"{pr:g}", 0, y0 + CELL_H * 0.55, 4.0):   # row label: 力度
+            strokes.append(st); heights.append(None)
+        for j, lf in enumerate(t.lifts):
+            x0 = LABEL_W + j * CELL_W
+            for st in text_at(t.text, x0 + 2, y0 + 6.5):
+                strokes.append(st); heights.append((pr, lf))
+            for k in range(14):                             # lift test: short ticks close together
+                x = x0 + 2.5 + k * 1.2
+                strokes.append([(x, y0 + 9.5), (x + 0.25, y0 + 12.0)]); heights.append((pr, lf))
+            cells.append({"press": pr, "lift": lf, "x": x0, "y": y0, "w": CELL_W, "h": CELL_H,
+                          "z_down": round(m.touch + pr, 2), "z_up": m.up_for(pr, lf),
+                          "capped": m.touch - lf - m.lift_follow * pr < -0.005})
+    W = LABEL_W + len(t.lifts) * CELL_W
+    H = HEAD_H + len(t.presses) * CELL_H
+    return strokes, heights, cells, W, H
+
+
+@app.post("/api/force-test")
+def force_test_preview(t: ForceTest):
+    m = machine()
+    strokes, heights, cells, W, H = force_test_sheet(t, m)
+    _, st = to_gcode(strokes, m, heights=heights)
+    pad = 6
+    out = [f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="{-pad} {-pad} {W + 2 * pad:g} {H + 2 * pad:g}" class="paper ftest">',
+           f'<rect x="{-pad}" y="{-pad}" width="{W + 2 * pad:g}" height="{H + 2 * pad:g}" class="sheet"/>']
+    for c in cells:
+        out.append(f'<rect class="cell" x="{c["x"]:g}" y="{c["y"]:g}" width="{c["w"]:g}" height="{c["h"]:g}" '
+                   f'data-press="{c["press"]:g}" data-lift="{c["lift"]:g}"/>')
+    out.append(f'<text class="axis" x="-5" y="{HEAD_H - 3}">力度↓ 抬笔→</text>')
+    out.append('<g class="ink">')
+    n = 0
+    for s_, h in zip(strokes, heights):
+        if h is None:
+            out.append('<polyline class="label" points="' + " ".join(f"{x:.2f},{y:.2f}" for x, y in s_) + '"/>')
+            continue
+        pr, lf = h
+        mm = Machine(**{**asdict(m), "press": pr})
+        out.extend(ink_lines(s_, mm, n, ref=m.press)); n += 1
+    out.append("</g>")
+    # cells whose lift is cut short because Z0 (the top of the Z axis) is reached
+    for c in cells:
+        if c["capped"]:
+            out.append(f'<rect class="capped" x="{c["x"]:g}" y="{c["y"]:g}" width="{c["w"]:g}" height="{c["h"]:g}"/>')
+    out.append(f'<circle cx="0" cy="0" r="1.6" class="origin"/></svg>')
+    return {"svg": "".join(out), "cells": cells, "stats": st.text(), "width": W, "height": H, "touch": round(m.touch, 2)}
+
+
+@app.post("/api/force-test/write")
+def force_test_write(t: ForceTest):
+    m = machine()
+    strokes, heights, _, _, _ = force_test_sheet(t, m)
+    code, _ = to_gcode(strokes, m, title="力度试写页", heights=heights)
+    try:
+        writer.start(code.splitlines(), "力度试写页")
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(400, str(e))
+    return state()

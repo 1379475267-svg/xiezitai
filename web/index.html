@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>写字台 · 小抄铺</title>
-<link rel="stylesheet" href="/static/style.css?v=8">
+<link rel="stylesheet" href="/static/style.css?v=9">
 </head>
 <body>
 <header class="top">
@@ -138,16 +138,33 @@
 
   <!-- middle: the page -->
   <section class="preview">
-    <div class="pager">
+    <div class="views" role="tablist">
+      <button type="button" class="on" data-view="page">这一页</button>
+      <button type="button" data-view="ftest">力度试写页</button>
+    </div>
+    <div class="pager" id="pager">
       <button class="ghost small" id="prev">‹</button>
       <span id="page-label">第 1 / 1 页</span>
       <button class="ghost small" id="next">›</button>
       <span class="stats" id="stats"></span>
     </div>
     <div class="pv-progress" id="pv-progress" hidden><div class="pv-track"><i id="pv-bar"></i></div><span id="pv-text">正在生成预览…</span></div>
-    <div class="sheetcard"><span class="tape dots"></span>
+    <div class="sheetcard" id="page-view"><span class="tape dots"></span>
       <div class="fmt" id="fmt" hidden></div><div class="paper-wrap" id="paper"></div></div>
-    <p class="hint center">点预览里的任意一行或一个字，可以改字、换行（回车）、加空格、居中、缩进、空行。红点是起点：开始写之前，把笔尖移到纸上的这个角。</p>
+    <p class="hint center" id="page-hint">点预览里的任意一行或一个字，可以改字、换行（回车）、加空格、居中、缩进、空行。红点是起点：开始写之前，把笔尖移到纸上的这个角。</p>
+    <div id="ftest-view" hidden>
+      <div class="ftest-bar">
+        <label>力度从 <input type="number" id="ft-p0" step="0.1" min="0.2" max="3"> 到 <input type="number" id="ft-p1" step="0.1" min="0.2" max="3"> <i>mm，5 行</i></label>
+        <label>抬笔 <input type="text" id="ft-lifts" value="1, 1.5, 2"> <i>mm，每列一个</i></label>
+        <label>试写的字 <input type="text" id="ft-text" maxlength="6" value="永和九年"></label>
+      </div>
+      <div class="sheetcard mat"><span class="tape dots"></span><div class="paper-wrap" id="ftest-paper"></div></div>
+      <p class="hint" id="ftest-info"></p>
+      <div class="row ftest-go">
+        <button class="primary" id="ftest-write">在写字机上试写这一块 ✎</button>
+      </div>
+      <p class="hint center">每一行是一种力度，每一列是一种抬笔高度。每格先写几个字，再写一排间隔 1.2 mm 的短竖：抬笔不够，短竖就会被拖线连起来。写完后，点上面最满意的那一格，就用它的力度和抬笔高度。</p>
+    </div>
   </section>
 
   <!-- right: the machine -->
@@ -185,6 +202,15 @@
       <button class="ghost" id="pen-up">抬笔</button>
     </div>
 
+    <h2>笔的力度 <small>压多深、抬多高、有没有轻重，分开调</small><span class="doodle" data-d="pen"></span></h2>
+    <figure class="force-fig" id="force-fig" aria-label="笔尖高度示意"></figure>
+    <label class="fslider"><span>力度</span><em>轻</em><input type="range" min="0.2" max="3" step="0.1" data-m="press" id="f-press"><em>重</em><output id="f-press-o"></output></label>
+    <label class="fslider"><span>抬笔</span><em>低</em><input type="range" min="0.3" max="3" step="0.1" data-m="lift" id="f-lift"><em>高</em><output id="f-lift-o"></output></label>
+    <label class="fslider"><span>跟随</span><em>不跟</em><input type="range" min="0" max="1" step="0.1" data-m="lift_follow" id="f-follow"><em>多抬</em><output id="f-follow-o"></output></label>
+    <label class="fslider"><span>笔锋</span><em>匀</em><input type="range" min="0" max="1.5" step="0.1" data-m="nib" id="f-nib"><em>轻重</em><output id="f-nib-o"></output></label>
+    <p class="hint" id="force-info"></p>
+    <button class="ghost wide" id="open-ftest">打开力度试写页 · 先写一小块挑最合适的</button>
+
     <h2>机器模式 <small>速度、笔压、加速度一起存</small><span class="doodle" data-d="sparkle"></span></h2>
     <div class="row"><select id="profile"></select><button class="ghost small" id="apply-profile">应用</button></div>
     <div class="row"><button class="ghost small" id="save-profile">把现在的设置存为模式</button><button class="ghost small" id="del-profile">删除</button></div>
@@ -211,8 +237,6 @@
       <div class="grid2" id="machine-form">
         <label>抬笔 Z <input type="number" step="0.1" data-m="z_up"></label>
         <label>落笔 Z <input type="number" step="0.1" data-m="z_down"></label>
-        <label>下压 mm <input type="number" step="0.1" data-m="press"></label>
-        <label>抬笔离纸 mm <input type="number" step="0.1" data-m="lift"></label>
         <label>空走速度 <input type="number" step="100" data-m="travel_feed"></label>
         <label>抬落笔速度 <input type="number" step="100" data-m="z_feed"></label>
         <label></label>
@@ -227,7 +251,7 @@
       </div>
       <div class="row"><button class="ghost small" id="read-acc">读取</button><button class="ghost small" id="save-acc">写入机器</button></div>
       <p class="hint" id="acc-info">加速度越大，每次停下、起步越快。太大会“丢步”：字形走样、位置跑偏，那就调回小一点。</p>
-      <p class="hint">落笔 Z 越大笔压得越重；“下压”是笔高定位后再往下压多少，写得断断续续就加大一点。速度单位是毫米/分钟。</p>
+      <p class="hint">落笔 Z / 抬笔 Z 由“笔的力度”算出来，一般不用手填。速度单位是毫米/分钟。</p>
     </details>
   </div></section>
 </main>
@@ -236,6 +260,6 @@
 <div class="foot trio"><span data-d="heart"></span><span data-d="sparkle"></span><span data-d="heart"></span></div>
 <div class="toast" id="toast" hidden></div>
 <script src="/static/shop.js?v=4"></script>
-<script src="/static/app.js?v=14"></script>
+<script src="/static/app.js?v=15"></script>
 </body>
 </html>

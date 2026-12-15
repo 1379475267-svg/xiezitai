@@ -27,6 +27,8 @@ class Machine:
     accel_xy: float = 3000.0      # mm/s², mirrors GRBL $120/$121 (only used for the time estimate)
     accel_z: float = 5000.0       # mm/s², GRBL $122
     lift: float = 1.0             # mm the pen rises above the touch height between strokes
+    lift_follow: float = 0.0      # extra lift per mm of press: a pen pushed deep springs back slowly, so lift it higher too
+    nib: float = 0.0              # 笔锋 0 = even pressure (looks printed) .. 1 = pressed start, lighter tail .. 1.5 = strong
     pen_down_delay: float = 0.15  # s to let the pen settle after touching down
     pen_up_delay: float = 0.10    # s to let the pen clear the paper
     join_gap: float = 0.3         # mm: next stroke starting this close is drawn without lifting
@@ -50,6 +52,20 @@ class Machine:
 
     def save(self, path: str | Path) -> None:
         Path(path).write_text(json.dumps(asdict(self), ensure_ascii=False, indent=2), encoding="utf-8")
+
+    # ---- pen heights. Everything is relative to the touch height found by 笔高定位 (z_down - press).
+    @property
+    def touch(self) -> float:
+        return self.z_down - self.press
+
+    def up_for(self, press: float, lift: float, touch: float | None = None) -> float:
+        t = self.touch if touch is None else touch
+        return round(max(0.0, t - lift - self.lift_follow * press), 2)   # Z0 is the top: the pen can't go higher
+
+    def set_heights(self, touch: float) -> None:
+        """Recompute 落笔 Z / 抬笔 Z from the touch height and 力度 / 抬笔 / 跟随."""
+        self.z_down = round(touch + self.press, 2)
+        self.z_up = self.up_for(self.press, self.lift, touch)
 
     # paper mm -> machine mm
     def xy(self, x: float, y: float) -> tuple[float, float]:
@@ -116,41 +132,114 @@ class Stats:
                 f"空走 {self.travel_mm / 1000:.1f} 米，预计 {m} 分 {s} 秒")
 
 
-def to_gcode(strokes: list[list[tuple[float, float]]], m: Machine, title: str = "") -> tuple[str, Stats]:
-    """strokes: polylines in paper mm, already in writing order."""
+def _rand(i: int) -> float:
+    """Repeatable -1..1 per stroke, so the same page always gets the same pressure."""
+    x = (i * 2654435761 + 12345) & 0xFFFFFFFF
+    x ^= x >> 15
+    x = (x * 2246822519) & 0xFFFFFFFF
+    x ^= x >> 13
+    return (x / 0xFFFFFFFF) * 2 - 1
+
+
+def _ease(t: float) -> float:
+    return t * t * (3 - 2 * t)
+
+
+def nib_profile(pts, press: float, nib: float, idx: int = 0):
+    """How deep the pen is pushed along one pen-down run, the way a hand writes: press in a little harder
+    where the stroke starts (顿笔), settle to the normal pressure, then ease off towards the end (收笔 / 出锋).
+    Returns [(x, y, depth_mm, feed_factor)], with extra points where the pressure changes.
+    nib = 0 gives the plain constant pressure, same points."""
+    if nib <= 0 or len(pts) < 2:
+        return [(x, y, press, 1.0) for x, y in pts]
+    seg = [math.dist(pts[i], pts[i + 1]) for i in range(len(pts) - 1)]
+    L = sum(seg)
+    base = press * (1 + 0.07 * nib * _rand(idx))          # no two strokes exactly alike
+    top = base * (1 + 0.22 * nib)                          # start: pressed in
+    low = max(0.15, base * (1 - 0.5 * min(nib, 1.4)))      # end: lighter, but still on the paper
+    e = min(1.0, 0.25 * L)                                 # entry length
+    x_len = min(2.2, 0.4 * L) if L >= 1.2 else 0.0         # exit length; dots and tiny marks just get the press
+
+    def depth(s):
+        if s < e:
+            return top + (base - top) * _ease(s / e)
+        if x_len and s > L - x_len:
+            return base + (low - base) * _ease((s - (L - x_len)) / x_len)
+        return base
+
+    def feed(s):
+        if s < e:
+            return 1 - 0.3 * min(nib, 1.5) * (1 - s / e)   # slower into the stroke: more ink where it starts
+        return 1.0
+
+    # where the pressure changes, place points every 0.4 mm so the change is smooth
+    marks = []
+    k = 1
+    while k * 0.4 < e:
+        marks.append(k * 0.4); k += 1
+    marks.append(e)
+    if x_len:
+        a = L - x_len
+        marks.append(a)
+        k = 1
+        while a + k * 0.4 < L:
+            marks.append(a + k * 0.4); k += 1
+    marks = sorted(m for m in marks if 0 < m < L)
+    out = [(pts[0][0], pts[0][1], depth(0), feed(0))]
+    s0, mi = 0.0, 0
+    for i, d in enumerate(seg):
+        (ax, ay), (bx, by) = pts[i], pts[i + 1]
+        while mi < len(marks) and marks[mi] < s0 + d - 1e-6:
+            t = (marks[mi] - s0) / d if d else 0
+            if marks[mi] > s0 + 1e-6:
+                out.append((ax + (bx - ax) * t, ay + (by - ay) * t, depth(marks[mi]), feed(marks[mi])))
+            mi += 1
+        s0 += d
+        out.append((bx, by, depth(s0), feed(s0)))
+    return out
+
+
+def to_gcode(strokes: list[list[tuple[float, float]]], m: Machine, title: str = "",
+             heights: list | None = None) -> tuple[str, Stats]:
+    """strokes: polylines in paper mm, already in writing order.
+    heights: optional (press, lift) per stroke, overriding the machine's (the 力度试写页 uses this)."""
     out: list[str] = []
     st = Stats()
+    touch = m.touch
+    zpen = m.pen == "z"
+    cur_up = m.z_up
 
-    def pen_up():
+    def pen_up(z_up: float, z_from: float):
         if m.pen == "servo":
             out.append(f"M3 S{m.servo_up}")
         else:
-            out.append(f"G1 Z{_fmt(m.z_up)} F{_fmt(m.z_feed)}")
+            out.append(f"G1 Z{_fmt(z_up)} F{_fmt(m.z_feed)}")
         if m.pen_up_delay > 0:
             out.append(f"G4 P{_fmt(m.pen_up_delay)}")
-        st.seconds += m.pen_up_delay + _mt(abs(m.z_down - m.z_up), m.z_feed, m.accel_z)
+        st.seconds += m.pen_up_delay + _mt(abs(z_from - z_up), m.z_feed, m.accel_z)
 
-    def pen_down():
+    def pen_down(z: float, z_up: float):
         if m.pen == "servo":
             out.append(f"M3 S{m.servo_down}")
         else:
-            out.append(f"G1 Z{_fmt(m.z_down)} F{_fmt(m.z_feed)}")
+            out.append(f"G1 Z{_fmt(z)} F{_fmt(m.z_feed)}")
         if m.pen_down_delay > 0:
             out.append(f"G4 P{_fmt(m.pen_down_delay)}")
-        st.seconds += m.pen_down_delay + _mt(abs(m.z_down - m.z_up), m.z_feed, m.accel_z)
+        st.seconds += m.pen_down_delay + _mt(abs(z - z_up), m.z_feed, m.accel_z)
 
     out.append(f"; 写字台 G-code{(' · ' + title) if title else ''}")
     out.append("G21 ; millimetres")
     out.append("G90 ; absolute positions")
     out.extend(m.start_gcode)
-    pen_up()                            # lift first: the pen may still be resting on the paper
+    pen_up(m.z_up, m.z_down)            # lift first: the pen may still be resting on the paper
     if m.set_zero_at_start:
         # only X/Y: Z keeps the zero set at connect, so the touch height found by 笔高定位 stays valid
         out.append("G10 L20 P1 X0 Y0 ; here = top-left corner of the writing frame")
 
-    pos = (0.0, 0.0)  # paper coords of the pen, assume we start at the paper origin
-    down = False
-    for raw in strokes:
+    # 1. group strokes into pen-down runs: a stroke that starts right where the last one ended is drawn without lifting
+    runs: list[dict] = []
+    pos = (0.0, 0.0)
+    for n, raw in enumerate(strokes):
         pts = _thin(raw, m.min_step, m.tolerance)
         if len(pts) < 2:
             if len(pts) == 1:          # a dot: touch down briefly
@@ -158,31 +247,54 @@ def to_gcode(strokes: list[list[tuple[float, float]]], m: Machine, title: str = 
             else:
                 continue
         st.strokes += 1
-        gap = math.dist(pos, pts[0])
-        if down and gap <= m.join_gap:
-            pass                        # continue the line without lifting
+        hp = heights[n] if heights else None
+        press, lift = hp if hp else (m.press, m.lift)
+        if runs and math.dist(pos, pts[0]) <= m.join_gap and runs[-1]["h"] == (press, lift):
+            runs[-1]["pts"] += pts[1:]
         else:
-            if down:
-                pen_up()
-                st.lifts += 1
-            x, y = m.xy(*pts[0])
-            out.append(f"G1 X{_fmt(x)} Y{_fmt(y)} F{_fmt(m.travel_feed)}")
-            st.travel_mm += gap
-            st.seconds += _mt(gap, m.travel_feed, m.accel_xy)
-            pen_down()
-            down = True
-            out.append(f"G1 F{_fmt(m.draw_feed)}")
-        prev = pts[0]
-        for p in pts[1:]:
-            x, y = m.xy(*p)
-            out.append(f"X{_fmt(x)}Y{_fmt(y)}")   # G1 and F are modal: short lines fit more moves in GRBL's buffer
-            d = math.dist(prev, p)
-            st.draw_mm += d
-            st.seconds += _mt(d, m.draw_feed, m.accel_xy) * 0.5   # segments blend, so about half a full stop each
-            prev = p
+            runs.append({"pts": list(pts), "h": (press, lift), "gap": math.dist(pos, pts[0]), "i": n})
         pos = pts[-1]
-    if down:
-        pen_up()
+
+    # 2. write them
+    pos = (0.0, 0.0)
+    last_z = m.z_up
+    for k, r in enumerate(runs):
+        press, lift = r["h"]
+        z_up = m.up_for(press, lift, touch) if r["h"] != (m.press, m.lift) else m.z_up
+        prof = nib_profile(r["pts"], press, m.nib, r["i"]) if zpen else [(x, y, press, 1.0) for x, y in r["pts"]]
+        if k:
+            pen_up(cur_up, last_z)
+            st.lifts += 1
+        x, y = m.xy(*r["pts"][0])
+        out.append(f"G1 X{_fmt(x)} Y{_fmt(y)} F{_fmt(m.travel_feed)}")
+        st.travel_mm += r["gap"]
+        st.seconds += _mt(r["gap"], m.travel_feed, m.accel_xy)
+        z0 = round(touch + prof[0][2], 2)
+        pen_down(z0 if prof[0][2] != m.press or r["h"] != (m.press, m.lift) else m.z_down, z_up)
+        cur_up = z_up
+        out.append(f"G1 F{_fmt(m.draw_feed)}")
+        zprev, fprev = z0, 1.0
+        prev = prof[0][:2]
+        for px, py, dep, ff in prof[1:]:
+            x, y = m.xy(px, py)
+            line = f"X{_fmt(x)}Y{_fmt(y)}"     # G1 and F are modal: short lines fit more moves in GRBL's buffer
+            z = round(touch + dep, 2)
+            if z != zprev:
+                line += f"Z{_fmt(z)}"
+                zprev = z
+            ff = round(ff, 1)
+            if ff != fprev:
+                line += f"F{_fmt(m.draw_feed * ff)}"
+                fprev = ff
+            out.append(line)
+            d = math.dist(prev, (px, py))
+            st.draw_mm += d
+            st.seconds += _mt(d, m.draw_feed * ff, m.accel_xy) * 0.5   # segments blend, so about half a full stop each
+            prev = (px, py)
+        last_z = zprev
+        pos = r["pts"][-1]
+    if runs:
+        pen_up(cur_up, last_z)
     x, y = m.xy(0, 0)
     out.append(f"G1 X{_fmt(x)} Y{_fmt(y)} F{_fmt(m.travel_feed)} ; back to the paper corner")
     st.travel_mm += math.dist(pos, (0, 0))
