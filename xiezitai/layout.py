@@ -129,6 +129,43 @@ def _dense(pts, step: float = 1.0):
     return out
 
 
+_UNIT_START = set("ΩμµΩ°℃%")
+
+
+def _wordish(c: str) -> bool:
+    return len(c) == 1 and ((c.isascii() and c.isalnum()) or c in _UNIT_START)
+
+
+def _glued(prev: str, c: str, nxt: str) -> bool:
+    """Is c part of an unbreakable run: letters/digits, a decimal point or separator between digits,
+    or the space in "2.5 V" (digit, space, unit)?"""
+    if _wordish(c):
+        return True
+    if c in ".,:" and prev.isdigit() and nxt.isdigit():
+        return True
+    return c == " " and prev.isdigit() and (nxt.isascii() and nxt.isalpha() or nxt in _UNIT_START)
+
+
+def _glued_run(cur: list, ch: str, after: str) -> int:
+    """Where to cut `cur` when `ch` no longer fits: len(cur) normally, earlier when ch would
+    split a number, word or number+unit. Never empties the line (a run longer than a line is cut)."""
+    chars = [c[0] if isinstance(c[0], str) and len(c[0]) == 1 else "" for c in cur]
+    prev = chars[-1] if chars else ""
+    if not _glued(prev, ch, after):
+        return len(cur)
+    k, nxt = len(cur), ch
+    while k > 0:
+        c = chars[k - 1]
+        p = chars[k - 2] if k >= 2 else ""
+        if not c or not _glued(p, c, nxt):
+            break
+        nxt = c
+        k -= 1
+    if k == len(cur) or not any(chars[:k]):          # nothing to carry, or the run fills the whole line
+        return len(cur)
+    return k
+
+
 def lay_out(text: str, glyphs: GlyphCache, page: Page, hand: Hand, math_mode: bool = False) -> list[list[Placed]]:
     """Returns pages, each a list of placed characters with their strokes in mm."""
     rnd = random.Random(hand.seed)
@@ -253,8 +290,11 @@ def lay_out(text: str, glyphs: GlyphCache, page: Page, hand: Hand, math_mode: bo
             g = glyphs.get(ch, para, i)          # also how a formula that does not parse shows up: as typed
             adv = g.advance * unit * (1 + rnd.uniform(-hand.spacing, hand.spacing) * 0.5) + page.gap
             if width + adv > usable and cur and ch not in NO_LINE_START:
-                lines.append((cur, align, start))
-                cur, width = [], 0.0
+                # don't cut a number, a Latin word or "2.5 V" in two: take the whole run to the next line
+                k = _glued_run(cur, ch, para[i + 1] if i + 1 < len(para) else "")
+                carry = cur[k:]
+                lines.append((cur[:k], align, start))
+                cur, width = carry, sum(c[1] for c in carry)
             cur.append((ch, adv, g, base + i))
             width += adv
         if cur:
